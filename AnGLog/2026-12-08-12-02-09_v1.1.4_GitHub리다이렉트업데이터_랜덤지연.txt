@@ -1,0 +1,31 @@
+[작업 일시]
+2026-12-08 12:00 ~ 12:03 (KST)
+
+1. 작업 요약 (Summary)
+- 시간: 2026-12-08 12:00 ~ 12:03 (KST)
+- 목표: `v1.1.4` 구현 — GitHub REST API 호출 제거(`releases/latest` HTTP 302 리다이렉트 1순위 조회) 및 오류 감지 시 다수 PC 동시 요청 분산용 랜덤 지연(Jitter) 적용
+- 결과: 성공 (실증 HTTP 302+HEAD 200 검증, 빌드 경고 0개·오류 0개, 운영 `.exe` v1.1.4 배포·SHA-256 일치·스모크 `1,176ms` 통과, `v1.1.4` 릴리즈 트리거 완료)
+- Commit ID: a6507f2602f5b44b6607bf840155b6723499768d (코드·버전·문서)
+
+2. 변경 내역 (Changes)
+- `Services/UpdateService.cs` (+155 / -27)
+  - `NoRedirectHttp` (`AllowAutoRedirect = false`) 및 `ResolveLatestTagViaRedirectAsync()`, `TryHeadAssetLengthAsync()` 추가.
+  - `CheckForUpdateAsync()` 1순위: `https://github.com/RightRootPark/Win_Coin_DigSetter/releases/latest` 리다이렉트 `/tag/{tag}` 파싱 → 최신 버전과 같으면 즉시 종료, 새 버전이면 `EncryptionMinerControl.exe` `HEAD` 크기 확인 + `SHA256SUMS.txt` 조회로 **GitHub API 0회** 동작.
+  - `DownloadAndInstallMinerFromGitHubAsync()`(`SRBMiner-MULTI` / `Rigel`)도 동일하게 리다이렉트 1순위 + 직접 파일명(`SRBMiner-Multi-{ver}-win64.zip` / `rigel-{ver}-win.zip`) `HEAD` 확인 후 다운로드하도록 전환하고, `api.github.com`은 레거시/파일명 변경 시 2순위 폴백으로만 유지함.
+- `ViewModels/MainViewModel.cs` (+5 / -1)
+  - `CheckForUpdateOnErrorAsync()`에 `Random.Shared.Next(10, 121)` (10~120초) 랜덤 지연 추가해 동일 사내망/공유기 아래 다수 PC가 풀 장애 시 동시에 173MB를 다운로드하는 현상 분산(수동 `CHECK UPDATE`는 즉시 실행).
+- `EncryptionMinerControl.csproj` (+3 / -3), `Docs/task.md` (+3 / -0)
+  - 버전 `1.1.4` (`1.1.4.0`) 상향 및 `id: 38` 기록.
+- 운영 배포(`C:\DTshare\Utility\EncryptionMinerControl_Release260202\EncryptionMinerControl.exe`)
+  - `.bak_20261208_5` 백업 후 v1.1.4 교체 (`173,618,610 bytes`, SHA-256 `6B8690C71B8926EA0EE07C9B4BBD3D0564743C5F629A2A1CF596D05556D44A7D`).
+
+3. 결정 근거 (Rationale)
+- `api.github.com` 비인증 호출은 공인 IP당 시간당 60회 제한이 있어, 동일 사무실/공유기 아래 여러 PC가 가동될 경우 풀 오류 시 `403 rate limit` 차단이 발생할 수 있었음.
+- `.github/workflows/release.yml`로 릴리즈 에셋 파일명(`EncryptionMinerControl.exe`, `SHA256SUMS.txt`)이 표준화되었으므로, GitHub 웹 리다이렉트 `Location` 헤더만으로 태그를 조회하면 API 제한을 100% 회피 가능함.
+- SRBMiner 로그 표시 방식은 사용자 확인에 따라 기존 `stdout` 파이프 수신 방식을 그대로 유지함.
+
+4. 미해결 이슈 (Issues)
+- 없음 (실제 3개 GitHub 저장소 리다이렉트 `302` 및 에셋 `HEAD 200` 모두 검증 완료).
+
+5. 다음 단계 (Next Step)
+- GitHub Actions `v1.1.4` 릴리즈 완료 후 다른 PC들이 `v1.1.4`로 업데이트되면, 이후 모든 업데이트 및 마이너 다운로드가 GitHub API 제한 없이 동작함.
