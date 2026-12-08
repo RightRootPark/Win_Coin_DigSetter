@@ -1,0 +1,39 @@
+[작업 일시]
+2026-12-08 15:27 ~ 15:31 (KST)
+
+1. 작업 요약 (Summary)
+- 시간: 2026-12-08 15:27 ~ 15:31 (KST)
+- 목표: `Win_Coin_DigSetter` `v1.1.6` 인계 작업 — `feat/sha-ratelimit-machineid` 브랜치 분리, `MainViewModel.cs` 1286행 컴파일 오류(`CS0103`) 수정, W1 릴리스 빌드·퍼블리시 검증, 지정 영문 커밋 + `ClaudeLog/` 포함 PR 준비
+- 결과: W1 PASS / 브랜치 커밋 및 PR 푸시 준비 완료 (W2~W10은 UAC 승인 및 `v1.1.5` PR·T7 선행 완료 후 실기 진행 예정)
+- Branch: `feat/sha-ratelimit-machineid`
+- Commit ID (코드 5개 파일): `21864008c314ecbcaa0733be4c28b9d3b58c13cf` ("Require SHA-256 for updates, persist GitHub API rate-limit backoff, add MachineId to worker name (v1.1.6)")
+
+2. 변경 내역 (Changes)
+- `ViewModels/MainViewModel.cs` (1286행 `CS0103` 수정):
+  - `AutoConfigureAsync()` 요약 문구 내 삭제된 로컬 변수 `machineName` 참조(`$"Workers: .{machineName}_CPU / _GPU"`)를 `$"Workers: .{WorkerIdentity.WorkerBaseName}_CPU / _GPU"`로 수정함.
+- 인계된 `v1.1.6` 기능 파일 5종 커밋 (`MachineId` 계산식 및 차단 상수 무변경):
+  - `Services/UpdateService.cs` (F4 SHA-256 필수화, F6 429/403 한도 감지·차단 이벤트·복원)
+  - `Services/WorkerIdentity.cs` (신규, `MachineId` = SHA-256(`MachineGuid|최소 물리 MAC`) 앞 6자리)
+  - `ViewModels/MainViewModel.cs` (F5 기동 이전·AutoConfig·구분 워커명, F6 전역 차단 연동·`PersistApiBlockToConfig`)
+  - `Models/MinerConfig.cs` (`AppConfig.GitHubApiBlockedUntilUtc`)
+  - `EncryptionMinerControl.csproj` (`1.1.6` / `1.1.6.0`)
+- 참고 로그 포함 (`ClaudeLog/` 2개 파일):
+  - `ClaudeLog/2026-12-08-14-31-08_단일인스턴스Mutex_관리자권한manifest통일.txt`
+  - `ClaudeLog/2026-12-08-15-02-55_v1.1.6_SHA필수화_API한도대응_워커명MachineId.txt`
+- W1 검증 및 실기 시험용 단일 파일 퍼블리시(`bin\Publish_v1.1.6\EncryptionMinerControl.exe`):
+  - `dotnet build -c Release`: 경고 0개, 오류 0개 통과.
+  - `dotnet publish` 산출물: `173,626,802 bytes`, `FileVersion 1.1.6.0` / `ProductVersion 1.1.6`, SHA-256 `58C5A7E8FF1C29A21E91C512002CA4A3B30804F789633F5B7BCF2E67D6C5F347`, 매니페스트 `requireAdministrator=True`.
+  - 이 PC(`DT-I514400RR`) 예상 `MachineId`: `318bd8` (`DT-I514400RR_318bd8_CPU` / `DT-I514400RR_318bd8_GPU`).
+
+3. 결정 근거 (Rationale)
+- `UpdateService.cs`의 `Split(['\r','\n'], ...)`는 Windows .NET 8 SDK에서 오류 없이 컴파일되어 원문을 유지했고, `MainViewModel.cs` 1286행의 `machineName` 미치환 오류만 최소 수정함.
+- 선행 조건 준수를 위해 `v1.1.5` PR 머지 및 T7 확인 전까지 `v1.1.6` 태그는 푸시하지 않음.
+- 사용자 확인에 따라 `ClaudeLog/` 2개 파일을 `feat/sha-ratelimit-machineid` 브랜치에 함께 커밋함.
+
+4. 미해결 이슈 / 대기 항목 (Issues / Pending Manual Tests)
+- 선행 조건: `fix/single-instance-and-elevation` (`v1.1.5`) PR 머지 → `v1.1.5` 태그 릴리즈 → T7 확인 대기 중.
+- `v1.1.6` 실기 시험 대기 항목: W1 UI 버전 확인(`v1.1.6`), W2~W7(`MachineId` 워커명 이전·유지·사용자 지정 보존·다중 PC 구분·`AUTO DETECT`·unMineable 표시), W8(`v1.1.5`→`v1.1.6` SHA 검증 업데이트), W9~W10(`GitHubApiBlockedUntilUtc` 차단 유지·해제 및 구버전 호환).
+
+5. 다음 단계 (Next Step)
+- 1) `fix/single-instance-and-elevation` (`v1.1.5`) PR 머지 → `v1.1.5` 태그 푸시 → `v1.1.4` PC에서 T7 완료.
+- 2) 이후 `feat/sha-ratelimit-machineid` (`v1.1.6`) PR 머지(또는 `bin\Publish_v1.1.6\EncryptionMinerControl.exe`로 W2~W7, W10 선행 실기 시험) 및 `v1.1.6` 태그 릴리즈 후 W8 확인.

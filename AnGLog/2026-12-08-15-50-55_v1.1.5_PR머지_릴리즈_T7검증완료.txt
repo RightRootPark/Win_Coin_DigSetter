@@ -1,0 +1,35 @@
+================================================================================
+[작업 로그] v1.1.5 PR 머지·릴리즈 발행 및 T7 실기 검증(檢證) 완료
+================================================================================
+
+1. 작업 요약
+- 작업 일시: 2026-12-08 15:50:55
+- 목표:
+  1) fix/single-instance-and-elevation (v1.1.5) PR 머지 확인 및 v1.1.5 태그/릴리즈 발행
+  2) T7(v1.1.4 -> v1.1.5 자동 업데이트 재기동 및 UAC 표시 여부) 실기 검증 완료
+- 결과: 성공 (T1 ~ T7 전체 PASS)
+- Commit ID / 태그 / Actions:
+  - main 머지 커밋: e232782 (Merge pull request #2 from RightRootPark/fix/single-instance-and-elevation)
+  - 릴리즈 태그: v1.1.5
+  - GitHub Actions Run: 48003561408 (completed / success)
+
+2. 변경 내역
+- GitHub PR #2 머지 반영 확인 및 로컬 main 브랜치 fast-forward 동기화(同期化)
+- v1.1.5 태그 생성·푸시 및 릴리즈 에셋 검증:
+  - releases/latest -> releases/tag/v1.1.5 리다이렉트 확인
+  - EncryptionMinerControl.exe (173,618,610 bytes), SHA256SUMS.txt (94 bytes) 정상 등록 확인
+- 로컬 T7 실기 검증(사용자 실행 + 에이전트 교차 확인):
+  - v1.1.4 -> v1.1.5 자동 교체 및 자동 재기동 성공, 중복 실행 안내 없이 EncryptionMinerControl 1개(PID 27336)만 기동 확인
+  - 재기동 시 최초 권한 전환(asInvoker -> requireAdministrator)으로 UAC 1회 표시 확인
+  - Windows 작업 스케줄러 \EncryptionMinerControl_AutoStart 등록 상태 확인 (RunLevel=HighestAvailable, 로그온 자동시작 시 UAC 미표시 정상 동작 확인)
+
+3. 결정 근거 (Rationale)
+- 운영 폴더(C:\DTshare\Utility\EncryptionMinerControl_Release260202)의 v1.1.5 환경은 추후 W8(v1.1.5 -> v1.1.6 SHA-256 검증 자동 업데이트) 시험용으로 그대로 보존하고, v1.1.6 기능 검증(W2~W7, W10)은 bin\Publish_v1.1.6 폴더에서 settings.json 사본을 사용해 독립적으로 진행함.
+
+4. 미해결 이슈 (Issues)
+- 없음 (v1.1.6 실기 시험 W2~W10 잔여)
+
+5. 다음 단계 (Next Step)
+- bin\Publish_v1.1.6에서 v1.1.6 실기 시험(W2~W7, W10) 수행
+- v1.1.6 (feat/sha-ratelimit-machineid) PR 머지 -> v1.1.6 태그 푸시 -> W8(v1.1.5 -> v1.1.6 SHA 검증 업데이트) 실기 확인
+================================================================================

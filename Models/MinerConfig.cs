@@ -90,4 +90,8 @@ public class AppConfig
     public int KeepAwakeInterval { get; set; } = 300; // Default 5 minutes
     public int IdleMiningStartDelay { get; set; } = 60; // Default 60 seconds
     public bool IsAutoApplyUpdateOnError { get; set; } = false;
+
+    // GitHub API block end time (UTC), persisted so restarts do not resume API calls early. 261208Pjg
+    // GitHub API 차단 해제 시각 (UTC). 재시작해도 차단 유지되도록 저장.
+    public DateTime? GitHubApiBlockedUntilUtc { get; set; }
 }
