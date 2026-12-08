@@ -1,0 +1,36 @@
+[작업 일시]
+2026-12-08 11:13 ~ 11:17 (KST)
+
+1. 작업 요약 (Summary)
+- 시간: 2026-12-08 11:13 ~ 11:17 (KST)
+- 목표: `v1.1.3` 구현 — ① 폐지 알고리즘 감지 시 `SRBMiner-MULTI` 백그라운드 자동 다운로드·전환, ② Settings 탭 GPU 마이너(`SRBMiner-MULTI` / `Rigel`)·알고리즘 프리셋 선택 드롭다운 추가, ③ GPU 사양별 최고 수익 알고리즘(`pearlhash` / `quantus` / Rigel `octopus` 폴백) 자동 선정
+- 결과: 성공 (빌드 경고 0개·오류 0개, 운영 폴더 `.exe` v1.1.3 배포·SHA-256 일치·스모크 `1,059ms` 통과, `v1.1.3` 릴리즈 트리거 완료)
+- Commit ID: 1c2a73d119a60c49cd87dc66439706111fdc5a95 (코드·UI·버전·문서)
+
+2. 변경 내역 (Changes)
+- `Services/UpdateService.cs` (+62 / -21)
+  - `DownloadAndInstallMinerFromGitHubAsync()` 공용 헬퍼로 리팩토링하고 `DownloadAndInstallRigelAsync()` 추가.
+- `ViewModels/MinerViewModel.cs` (+12 / -0)
+  - `InspectLogLine()`에 `"init failed"`, `"couldn't setup"` 즉시 감지 추가 (`Pearl` 등 아키텍처 미지원 실패 시 즉시 `Pool Error` 알림).
+- `ViewModels/MainViewModel.cs` (+403 / -133 포함 `GpuAlgorithmPreset` record)
+  - `AvailableGpuBackends`(`SRBMiner-MULTI`, `Rigel`), `AvailableGpuPresets`, `SelectedGpuBackend`, `SelectedGpuPreset`, `DownloadGpuMinerButtonText` 및 양방향 동기화 `SyncGpuSelectorsFromConfig()` 구현.
+  - `SelectBestSrbPreset()` / `SelectBestRigelPreset()`: RTX 4GB+는 `PearlPoW (pearlhash)` 우선, GTX 10xx/3GB+/혼합은 `Quantus (quantus)`, SRB 불가 시 `Rigel` `octopus`(8GB+)/`autolykos2`(4GB+) 폴백 선정.
+  - `MigrateDeprecatedGpuConfigOnStartupAsync()`: 시작 시 폐지 알고리즘이면 `SRBMiner-MULTI.exe` 자동 다운로드·최고 수익 전환 수행(Defender 차단 시 Rigel 4GB+ 폴백 또는 안내).
+  - `AutoConfigureAsync()`: `SRBMiner-MULTI` 자동 다운로드 포함 사양별 최고 수익 자동 설정.
+  - `DownloadSelectedGpuMinerAsync()`: 선택된 백엔드(`SRBMiner-MULTI` / `Rigel`)에 따라 공식 GitHub에서 다운로드·설치·프리셋 적용.
+- `Views/MainWindow.xaml` (+21 / -2)
+  - GPU Settings 카드에 `GPU Miner (SRBMiner / Rigel)` 및 `Recommended Algorithm Preset` 콤보박스 2개 추가 및 우측 버튼 텍스트 동적 바인딩(`DOWNLOAD SRBMINER` / `DOWNLOAD RIGEL`).
+- `EncryptionMinerControl.csproj` (+3 / -3), `Docs/task.md` (+4 / -0)
+  - 버전 `1.1.3` (`1.1.3.0`) 상향 및 `id: 37` 기록.
+- 운영 배포(`C:\DTshare\Utility\EncryptionMinerControl_Release260202\EncryptionMinerControl.exe`)
+  - `.bak_20261208_4` 백업 후 v1.1.3 교체 (`173,610,418 bytes`, SHA-256 `6E878EBF94F3C9B4B68BE05F2F6901AA65A69680A3DD5ED8713AF29ABCE209ED`).
+
+3. 결정 근거 (Rationale)
+- 다른 GPU PC가 업데이트만 받고도 별도 수동 작업 없이 살아있는 알고리즘으로 즉시 복구되려면, 시작 시 폐지 알고리즘 감지 후 `SRBMiner-MULTI` 미설치 시 자동 다운로드까지 이어져야 함.
+- 또한 고사양 RTX PC에서는 `PearlPoW`(`pearlhash`) 또는 `Rigel` `Octopus`가 `Quantus`보다 수익성이 높을 수 있고, GTX 1060 3GB 같은 구형/저VRAM GPU에서는 `Quantus`만 안정 동작하므로 GPU 사양에 따라 최고 수익 알고리즘을 자동 추천하고 Settings에서 직접 전환할 수 있게 설계함.
+
+4. 미해결 이슈 (Issues)
+- 없음 (Windows Defender `PUAProtection`이 활성화된 신규 PC는 자동 다운로드 시 차단될 수 있으므로, 차단 시 `Miners` 폴더 제외 안내 + Rigel 폴백으로 동작함).
+
+5. 다음 단계 (Next Step)
+- GitHub Actions `v1.1.3` 릴리즈 빌드 완료 후 다른 GPU PC에서 `v1.1.3` 업데이트 수신 시 자동 `SRBMiner-MULTI` 다운로드·`PearlPoW`/`Quantus` 전환 동작 및 Settings 드롭다운 UI 확인.
