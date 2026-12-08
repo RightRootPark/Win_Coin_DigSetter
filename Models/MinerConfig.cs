@@ -24,7 +24,14 @@ public class MinerConfig : INotifyPropertyChanged
     public string ExecutablePath
     {
         get => _executablePath;
-        set { _executablePath = value; OnPropertyChanged(); }
+        set
+        {
+            if (_executablePath == value) return;
+            _executablePath = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsSrbMiner));
+            OnPropertyChanged(nameof(Name));
+        }
     }
 
     public string Algorithm
@@ -58,7 +65,13 @@ public class MinerConfig : INotifyPropertyChanged
     }
 
     [JsonIgnore]
-    public string Name => Type == MinerType.XMRig ? "XMRig (CPU)" : "Rigel (GPU)";
+    public bool IsSrbMiner => Type != MinerType.XMRig &&
+        ExecutablePath.Contains("SRBMiner", StringComparison.OrdinalIgnoreCase);
+
+    [JsonIgnore]
+    public string Name => Type == MinerType.XMRig
+        ? "XMRig (CPU)"
+        : (IsSrbMiner ? "SRBMiner (GPU)" : "Rigel (GPU)");
 
     public event PropertyChangedEventHandler? PropertyChanged;
     protected void OnPropertyChanged([CallerMemberName] string? unk = null)

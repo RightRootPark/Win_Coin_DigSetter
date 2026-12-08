@@ -45,7 +45,8 @@ public class MinerViewModel : INotifyPropertyChanged
     private int _consecutiveConnectionErrors;
     private bool _healthAlertRaised;
     private bool _isUpdatingArgsFromOption;
-    private const long MaxXmrigLogBytes = 10L * 1024 * 1024; // 10 MB (bytes)
+    private bool _lastIsSrbMiner;
+    private const long MaxMinerLogBytes = 10L * 1024 * 1024; // 10 MB (bytes)
 
     public event Action<string, string>? AlertRaised;
     
@@ -129,12 +130,20 @@ public class MinerViewModel : INotifyPropertyChanged
         ClearLogsCommand = new RelayCommand(_ => Logs.Clear());
         OpenLogFolderCommand = new RelayCommand(_ => OpenLogFolder());
 
+        _lastIsSrbMiner = config.IsSrbMiner;
         InitializeOptions();
         SyncOptionsFromArguments();
 
-        // Sync option checkboxes when ExtraArguments is edited directly / ExtraArguments 직접 수정 시 옵션 목록 동기화
+        // Sync option checkboxes when ExtraArguments or ExecutablePath changes / ExtraArguments·실행파일 변경 시 옵션 목록 동기화
         Config.PropertyChanged += (_, e) =>
         {
+            if (e.PropertyName == nameof(MinerConfig.ExecutablePath) && _lastIsSrbMiner != Config.IsSrbMiner)
+            {
+                _lastIsSrbMiner = Config.IsSrbMiner;
+                InitializeOptions();
+                SyncOptionsFromArguments();
+                return;
+            }
             if (!_isUpdatingArgsFromOption && e.PropertyName == nameof(MinerConfig.ExtraArguments))
             {
                 SyncOptionsFromArguments();
@@ -144,9 +153,15 @@ public class MinerViewModel : INotifyPropertyChanged
 
     private void InitializeOptions()
     {
+        foreach (var existing in Options)
+        {
+            existing.OptionChanged -= OnOptionItemChanged;
+        }
+        Options.Clear();
+
         IEnumerable<MinerOptionItem> defs = Config.Type == MinerType.XMRig
             ? CreateXmrigOptionDefs()
-            : CreateRigelOptionDefs();
+            : (Config.IsSrbMiner ? CreateSrbMinerOptionDefs() : CreateRigelOptionDefs());
 
         foreach (var opt in defs)
         {
@@ -270,6 +285,29 @@ public class MinerViewModel : INotifyPropertyChanged
         ];
     }
 
+    private static IEnumerable<MinerOptionItem> CreateSrbMinerOptionDefs()
+    {
+        return
+        [
+            MakeBoolOption("Disable CPU (--disable-cpu)", "CPU 채굴 비활성화 (GPU 전용 실행 시 권장)", "--disable-cpu"),
+            MakeValueOption("GPU Turn-Off Temp (--gpu-off-temperature)", "GPU 과열 자동 차단 온도(°C, 멀티GPU 쉼표 구분)", MinerOptionKind.SpaceValue, "--gpu-off-temperature", @"--gpu-off-temperature", "90", "90 또는 멀티GPU: 90,85"),
+            MakeValueOption("GPU Fan Speed % (Admin)", "GPU 팬 속도 고정(%, 관리자 필요, 멀티GPU 쉼표 구분)", MinerOptionKind.SpaceValue, "--gpu-fan0", @"--gpu-fan0", "100", "100 또는 멀티GPU: 80,80"),
+            MakeValueOption("Power Limit W (Admin)", "GPU 소비전력 상한(Watt, 관리자 필요, 멀티GPU 쉼표 구분)", MinerOptionKind.SpaceValue, "--gpu-plimit0", @"--gpu-plimit0", "90", "예: 90 또는 90,120"),
+            MakeValueOption("GPU Intensity (--gpu-intensity)", "GPU 연산 강도 (0~31 또는 >31 원시값, 멀티GPU 쉼표 구분)", MinerOptionKind.SpaceValue, "--gpu-intensity", @"--gpu-intensity", "23", "0~31 (예: 23)"),
+            MakeValueOption("Lock Core Clock MHz (Admin)", "GPU 코어 클럭 고정(MHz, 관리자 필요, 멀티GPU 쉼표 구분)", MinerOptionKind.SpaceValue, "--gpu-cclock0", @"--gpu-cclock0", "1500", "예: 1500"),
+            MakeValueOption("Lock Mem Clock MHz (Admin)", "GPU 메모리 클럭 고정(MHz, 관리자 필요, 멀티GPU 쉼표 구분)", MinerOptionKind.SpaceValue, "--gpu-mclock0", @"--gpu-mclock0", "3802", "예: 3802"),
+            MakeValueOption("Core Clock Offset (Admin)", "GPU 코어 클럭 오프셋(MHz, 관리자 필요, 멀티GPU 쉼표 구분)", MinerOptionKind.SpaceValue, "--gpu-coffset0", @"--gpu-coffset0", "0", "예: +100"),
+            MakeValueOption("Mem Clock Offset (Admin)", "GPU 메모리 클럭 오프셋(MHz, 관리자 필요, 멀티GPU 쉼표 구분)", MinerOptionKind.SpaceValue, "--gpu-moffset0", @"--gpu-moffset0", "0", "예: +500"),
+            MakeValueOption("GPU Devices (--gpu-id)", "채굴에 사용할 GPU 번호 (쉼표 구분)", MinerOptionKind.SpaceValue, "--gpu-id", @"--gpu-id", "0", "예: 0 또는 0,1"),
+            MakeValueOption("Hashrate Interval (s)", "GPU 해시레이트 통계 출력 주기(초, 10~600)", MinerOptionKind.SpaceValue, "--hashrate-report-interval", @"--hashrate-report-interval", "600", "10 ~ 600"),
+            MakeValueOption("Log File (--log-file)", "SRBMiner 로그 저장 파일명 (10MB 자동 로테이션)", MinerOptionKind.QuotedSpaceValue, "--log-file", @"--log-file", "srbminer_quantus_log.txt", "srbminer_quantus_log.txt"),
+            MakeValueOption("Log File Mode (--log-file-mode)", "로그 파일 기록 모드 (0:덮어쓰기, 1:이어쓰기, 2:날짜별)", MinerOptionKind.SpaceValue, "--log-file-mode", @"--log-file-mode", "1", "0:덮어쓰기 / 1:이어쓰기 / 2:날짜별"),
+            MakeValueOption("Use TLS (--tls)", "풀 SSL/TLS 암호화 연결 (true / false)", MinerOptionKind.SpaceValue, "--tls", @"--tls", "true", "true / false"),
+            MakeBoolOption("Extended Log (--extended-log)", "상세 디버그 로그 출력 (--extended-log)", "--extended-log"),
+            MakeBoolOption("Disable Watchdog", "SRBMiner 내장 워치독 비활성화 (--disable-worker-watchdog)", "--disable-worker-watchdog")
+        ];
+    }
+
     // Copy all buffered miner logs to clipboard / 클립보드로 현재 로그 전체 복사
     private void CopyLogs()
     {
@@ -322,15 +360,15 @@ public class MinerViewModel : INotifyPropertyChanged
         HealthStatus = "Starting";
 
         string args = BuildArguments();
-        if (Config.Type == MinerType.XMRig)
+        if (Config.Type == MinerType.XMRig || Config.IsSrbMiner)
         {
-            RotateXmrigLogIfNeeded(args);
+            RotateLogIfNeeded(args);
         }
         _processManager.Start(Config.ExecutablePath, args);
     }
 
-    // XMRig has no built-in log rotation / XMRig 자체 로테이션 미지원으로 10MB 초과 시 .1 백업 교체
-    private void RotateXmrigLogIfNeeded(string arguments)
+    // Rotate miner log when exceeding 10MB / XMRig·SRBMiner 자체 로테이션 보완용 10MB 초과 시 .1 백업 교체
+    private void RotateLogIfNeeded(string arguments)
     {
         try
         {
@@ -346,16 +384,16 @@ public class MinerViewModel : INotifyPropertyChanged
             string logPath = Path.IsPathRooted(logFile) ? logFile : Path.Combine(baseDir, logFile);
 
             var fileInfo = new FileInfo(logPath);
-            if (!fileInfo.Exists || fileInfo.Length <= MaxXmrigLogBytes) return;
+            if (!fileInfo.Exists || fileInfo.Length <= MaxMinerLogBytes) return;
 
             double sizeMb = fileInfo.Length / (1024.0 * 1024.0);
             string backupPath = logPath + ".1";
             File.Move(logPath, backupPath, overwrite: true);
-            _logQueue.Enqueue($"[System] Rotated XMRig log ({sizeMb:F1} MB -> {Path.GetFileName(backupPath)})");
+            _logQueue.Enqueue($"[System] Rotated {Config.Name} log ({sizeMb:F1} MB -> {Path.GetFileName(backupPath)})");
         }
         catch (Exception ex)
         {
-            _logQueue.Enqueue($"[Warning] Failed to rotate XMRig log: {ex.Message}");
+            _logQueue.Enqueue($"[Warning] Failed to rotate log: {ex.Message}");
         }
     }
 
@@ -396,6 +434,33 @@ public class MinerViewModel : INotifyPropertyChanged
             if (!string.IsNullOrEmpty(Config.PoolUrl)) args += $" -o {Config.PoolUrl}";
             if (!string.IsNullOrEmpty(Config.WalletAddress)) args += $" -u {Config.WalletAddress}";
             if (!string.IsNullOrEmpty(Config.Algorithm)) args += $" -a {Config.Algorithm}"; // XMRig usually auto-detects, but option is good
+        }
+        else if (Config.IsSrbMiner)
+        {
+            // SRBMiner-MULTI syntax: --disable-cpu --algorithm [algo] --pool [host:port] --tls true --wallet [wallet]
+            if (!Regex.IsMatch(args, @"(?:^|\s)--disable-cpu(?=\s|$)", RegexOptions.IgnoreCase))
+            {
+                args = string.IsNullOrWhiteSpace(args) ? "--disable-cpu" : $"{args} --disable-cpu";
+            }
+            if (!string.IsNullOrWhiteSpace(Config.Algorithm)) args += $" --algorithm {Config.Algorithm.Trim()}";
+            if (!string.IsNullOrWhiteSpace(Config.PoolUrl))
+            {
+                string rawPool = Config.PoolUrl.Trim();
+                bool isTlsPool = rawPool.StartsWith("stratum+ssl://", StringComparison.OrdinalIgnoreCase)
+                    || rawPool.StartsWith("ssl://", StringComparison.OrdinalIgnoreCase)
+                    || rawPool.EndsWith(":443", StringComparison.OrdinalIgnoreCase);
+                string cleanPool = Regex.Replace(rawPool, @"^(?:stratum\+ssl|stratum\+tcp|ssl|tcp)://", string.Empty, RegexOptions.IgnoreCase);
+                args += $" --pool {cleanPool}";
+                if (isTlsPool && !Regex.IsMatch(args, @"(?:^|\s)--tls(?=\s|=|$)", RegexOptions.IgnoreCase))
+                {
+                    args += " --tls true";
+                }
+            }
+            if (!string.IsNullOrWhiteSpace(Config.WalletAddress)) args += $" --wallet {Config.WalletAddress.Trim()}";
+            if (!Regex.IsMatch(args, @"(?:^|\s)(?:--password|-p)(?=\s|=|$)", RegexOptions.IgnoreCase))
+            {
+                args += " --password x";
+            }
         }
         else if (Config.Type == MinerType.Rigel)
         {
@@ -462,7 +527,10 @@ public class MinerViewModel : INotifyPropertyChanged
         if (line.Contains("connection error", StringComparison.OrdinalIgnoreCase) ||
             line.Contains("connect error", StringComparison.OrdinalIgnoreCase) ||
             line.Contains("read error", StringComparison.OrdinalIgnoreCase) ||
-            line.Contains("DNS error", StringComparison.OrdinalIgnoreCase))
+            line.Contains("DNS error", StringComparison.OrdinalIgnoreCase) ||
+            line.Contains("could not connect", StringComparison.OrdinalIgnoreCase) ||
+            line.Contains("disconnected from", StringComparison.OrdinalIgnoreCase) ||
+            line.Contains("failed to connect", StringComparison.OrdinalIgnoreCase))
         {
             _consecutiveConnectionErrors++;
             if (_consecutiveConnectionErrors >= 10)

@@ -68,6 +68,7 @@ function Download-Miner {
 # Filters based on latest GitHub release naming conventions (as of Jan 2026)
 Download-Miner -Name "XMRig" -Repo "xmrig/xmrig" -Filter "windows-x64.zip" 
 Download-Miner -Name "Rigel" -Repo "rigelminer/rigel" -Filter "win.*\.zip"
+Download-Miner -Name "SRBMiner-MULTI" -Repo "doktor83/SRBMiner-Multi" -Filter "win64\.zip"
 
 Write-Host "------------------------------------------------"
 Write-Host "All operations finished."

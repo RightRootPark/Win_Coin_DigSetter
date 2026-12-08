@@ -351,6 +351,20 @@ public class MainViewModel : INotifyPropertyChanged
         catch { /* Ignore startup task query failures */ }
     }
 
+    private static string ResolvePreferredGpuMinerPath()
+    {
+        string minersDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Miners");
+        string srbPath = Path.Combine(minersDir, "SRBMiner-MULTI.exe");
+        if (File.Exists(srbPath)) return srbPath;
+
+        if (Directory.Exists(minersDir))
+        {
+            var foundSrb = Directory.GetFiles(minersDir, "SRBMiner-MULTI.exe", SearchOption.AllDirectories).FirstOrDefault();
+            if (!string.IsNullOrEmpty(foundSrb)) return foundSrb;
+        }
+        return Path.Combine(minersDir, "rigel.exe");
+    }
+
     private void CleanupZombieMiners()
     {
         try
@@ -363,6 +377,7 @@ public class MainViewModel : INotifyPropertyChanged
             if (RigelMiner?.Status != "Running")
             {
                 ProcessManager.KillProcessByPath("rigel", minerDir);
+                ProcessManager.KillProcessByPath("SRBMiner-MULTI", minerDir);
             }
         }
         catch { /* Ignore */ }
@@ -532,8 +547,16 @@ public class MainViewModel : INotifyPropertyChanged
                 var xmrigExe = Directory.GetFiles(minersDir, "xmrig.exe", SearchOption.AllDirectories).FirstOrDefault();
                 if (!string.IsNullOrEmpty(xmrigExe)) XmrigMiner.Config.ExecutablePath = xmrigExe;
 
-                var rigelExe = Directory.GetFiles(minersDir, "rigel.exe", SearchOption.AllDirectories).FirstOrDefault();
-                if (!string.IsNullOrEmpty(rigelExe)) RigelMiner.Config.ExecutablePath = rigelExe;
+                string preferredGpuExe = ResolvePreferredGpuMinerPath();
+                if (File.Exists(preferredGpuExe))
+                {
+                    RigelMiner.Config.ExecutablePath = preferredGpuExe;
+                }
+                else
+                {
+                    var rigelExe = Directory.GetFiles(minersDir, "rigel.exe", SearchOption.AllDirectories).FirstOrDefault();
+                    if (!string.IsNullOrEmpty(rigelExe)) RigelMiner.Config.ExecutablePath = rigelExe;
+                }
             }
 
             // 2. CPU & RAM Optimization
@@ -560,16 +583,36 @@ public class MainViewModel : INotifyPropertyChanged
             }
 
             // 3. Multi-GPU NVIDIA & VRAM Detection
+            bool useSrb = RigelMiner.Config.IsSrbMiner;
+            int minVramMiB = useSrb ? 2000 : 2800;
             var gpus = DetectNvidiaGpus();
-            var usableGpus = gpus.Where(g => g.VramMiB >= 2800).ToList();
+            var usableGpus = gpus.Where(g => g.VramMiB >= minVramMiB).ToList();
             string gpuSummary;
 
             if (usableGpus.Count == 0)
             {
                 RigelMiner.Config.Enabled = false;
+                string vramLabel = useSrb ? "2GB" : "3GB";
                 gpuSummary = gpus.Count > 0
-                    ? $"Disabled ({gpus.Count} GPU(s) detected, all < 3GB VRAM)"
+                    ? $"Disabled ({gpus.Count} GPU(s) detected, all < {vramLabel} VRAM)"
                     : "Disabled (No NVIDIA GPU detected)";
+            }
+            else if (useSrb)
+            {
+                RigelMiner.Config.Enabled = true;
+                RigelMiner.Config.Algorithm = "quantus";
+                RigelMiner.Config.PoolUrl = "stratum+ssl://quantus-asia.unmineable.com:443";
+
+                string srbArgs = "--disable-cpu --gpu-off-temperature 90 --hashrate-report-interval 600 --log-file \"srbminer_quantus_log.txt\" --log-file-mode 1";
+                if (usableGpus.Count < gpus.Count)
+                {
+                    string devicesArg = string.Join(",", usableGpus.Select(g => g.Index));
+                    srbArgs += $" --gpu-id {devicesArg}";
+                }
+                RigelMiner.Config.ExtraArguments = srbArgs;
+
+                string gpuLines = string.Join("\n  ", usableGpus.Select(g => $"GPU#{g.Index}: {g.Name} ({g.VramMiB} MiB)"));
+                gpuSummary = $"Enabled ({usableGpus.Count}/{gpus.Count} usable, SRBMiner / quantus)\n  {gpuLines}";
             }
             else
             {
@@ -632,15 +675,33 @@ public class MainViewModel : INotifyPropertyChanged
         if (overwrite)
             XmrigMiner.Config.Enabled = true;
 
-        // Rigel Defaults (Updated with tc[80-90] and --fan-control 100 per user confirmation on 2026-11-25)
-        if (overwrite || string.IsNullOrWhiteSpace(RigelMiner.Config.Algorithm))
-            RigelMiner.Config.Algorithm = "nexapow";
-        if (overwrite || string.IsNullOrWhiteSpace(RigelMiner.Config.PoolUrl))
-            RigelMiner.Config.PoolUrl = "stratum+ssl://nexapow-asia.unmineable.com:443";
-        if (overwrite || string.IsNullOrWhiteSpace(RigelMiner.Config.WalletAddress))
-            RigelMiner.Config.WalletAddress = "ALGO:Y3NPRE7TTC4G2HNKCOTMH5YRVB2OXOWLA4GJYWNGHTNKD7FYMJJL7MJSNA.unmineable_worker_dft_DT_GPU";
-        if (overwrite || string.IsNullOrWhiteSpace(RigelMiner.Config.ExtraArguments))
-            RigelMiner.Config.ExtraArguments = "--no-strict-ssl --no-tui --stats-interval 60 --temp-limit tc[80-90]tm[105-115] --fan-control 100 --nexapow-small-lut on";
+        string preferredGpuExe = ResolvePreferredGpuMinerPath();
+        if (overwrite || string.IsNullOrWhiteSpace(RigelMiner.Config.ExecutablePath))
+            RigelMiner.Config.ExecutablePath = preferredGpuExe;
+
+        if (RigelMiner.Config.IsSrbMiner)
+        {
+            if (overwrite || string.IsNullOrWhiteSpace(RigelMiner.Config.Algorithm))
+                RigelMiner.Config.Algorithm = "quantus";
+            if (overwrite || string.IsNullOrWhiteSpace(RigelMiner.Config.PoolUrl))
+                RigelMiner.Config.PoolUrl = "stratum+ssl://quantus-asia.unmineable.com:443";
+            if (overwrite || string.IsNullOrWhiteSpace(RigelMiner.Config.WalletAddress))
+                RigelMiner.Config.WalletAddress = "ALGO:Y3NPRE7TTC4G2HNKCOTMH5YRVB2OXOWLA4GJYWNGHTNKD7FYMJJL7MJSNA.unmineable_worker_dft_DT_GPU";
+            if (overwrite || string.IsNullOrWhiteSpace(RigelMiner.Config.ExtraArguments))
+                RigelMiner.Config.ExtraArguments = "--disable-cpu --gpu-off-temperature 90 --hashrate-report-interval 600 --log-file \"srbminer_quantus_log.txt\" --log-file-mode 1";
+        }
+        else
+        {
+            // Rigel Defaults (Updated with tc[80-90] and --fan-control 100 per user confirmation on 2026-11-25)
+            if (overwrite || string.IsNullOrWhiteSpace(RigelMiner.Config.Algorithm))
+                RigelMiner.Config.Algorithm = "nexapow";
+            if (overwrite || string.IsNullOrWhiteSpace(RigelMiner.Config.PoolUrl))
+                RigelMiner.Config.PoolUrl = "stratum+ssl://nexapow-asia.unmineable.com:443";
+            if (overwrite || string.IsNullOrWhiteSpace(RigelMiner.Config.WalletAddress))
+                RigelMiner.Config.WalletAddress = "ALGO:Y3NPRE7TTC4G2HNKCOTMH5YRVB2OXOWLA4GJYWNGHTNKD7FYMJJL7MJSNA.unmineable_worker_dft_DT_GPU";
+            if (overwrite || string.IsNullOrWhiteSpace(RigelMiner.Config.ExtraArguments))
+                RigelMiner.Config.ExtraArguments = "--no-strict-ssl --no-tui --stats-interval 60 --temp-limit tc[80-90]tm[105-115] --fan-control 100 --nexapow-small-lut on";
+        }
         if (overwrite)
             RigelMiner.Config.Enabled = true;
     }
@@ -792,11 +853,12 @@ public class MainViewModel : INotifyPropertyChanged
                         if (!string.IsNullOrEmpty(pool)) XmrigMiner.Config.PoolUrl = pool;
                         if (!string.IsNullOrEmpty(wallet)) XmrigMiner.Config.WalletAddress = wallet;
                     }
-                    else if (file.Contains("rigel", StringComparison.OrdinalIgnoreCase))
+                    else if (file.Contains("rigel", StringComparison.OrdinalIgnoreCase) ||
+                             file.Contains("srbminer", StringComparison.OrdinalIgnoreCase))
                     {
-                        var algo = ExtractArg(content, "-a");
-                        var pool = ExtractArg(content, "-o");
-                        var wallet = ExtractArg(content, "-u");
+                        var algo = ExtractArg(content, "--algorithm") ?? ExtractArg(content, "-a");
+                        var pool = ExtractArg(content, "--pool") ?? ExtractArg(content, "-o");
+                        var wallet = ExtractArg(content, "--wallet") ?? ExtractArg(content, "-u");
                         
                         if (!string.IsNullOrEmpty(algo)) RigelMiner.Config.Algorithm = algo;
                         if (!string.IsNullOrEmpty(pool)) RigelMiner.Config.PoolUrl = pool;

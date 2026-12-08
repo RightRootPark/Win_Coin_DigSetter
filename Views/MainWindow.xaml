@@ -92,7 +92,7 @@
                                 <materialDesign:Card Grid.Column="2" Padding="15" UniformCornerRadius="10">
                                     <StackPanel HorizontalAlignment="Center">
                                         <materialDesign:PackIcon Kind="Gpu" Width="50" Height="50" Foreground="{DynamicResource SecondaryHueMidBrush}" Margin="0,0,0,5"/>
-                                        <TextBlock Text="Rigel (GPU)" Style="{StaticResource MaterialDesignHeadline6TextBlock}" HorizontalAlignment="Center" Margin="0,0,0,5"/>
+                                        <TextBlock Text="{Binding RigelMiner.Config.Name}" Style="{StaticResource MaterialDesignHeadline6TextBlock}" HorizontalAlignment="Center" Margin="0,0,0,5"/>
                                         <Border Background="{DynamicResource MaterialDesignDivider}" CornerRadius="5" Padding="10,2" HorizontalAlignment="Center">
                                             <TextBlock Text="{Binding RigelMiner.Status}" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource SecondaryHueMidBrush}"/>
                                         </Border>
@@ -269,7 +269,7 @@
                             <!-- Header -->
                             <StackPanel Orientation="Horizontal" Grid.Row="0" Margin="0,0,0,10">
                                 <materialDesign:PackIcon Kind="Gpu" Width="30" Height="30" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryHueMidBrush}"/>
-                                <TextBlock Text="Rigel (GPU)" Style="{StaticResource MaterialDesignHeadline5TextBlock}" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="{Binding RigelMiner.Config.Name}" Style="{StaticResource MaterialDesignHeadline5TextBlock}" Margin="10,0,0,0" VerticalAlignment="Center"/>
                             </StackPanel>
 
                             <!-- Status -->
@@ -426,13 +426,13 @@
                              <StackPanel>
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,15">
                                     <materialDesign:PackIcon Kind="Gpu" Width="24" Height="24" VerticalAlignment="Center"/>
-                                    <TextBlock Text="Rigel Settings" Style="{StaticResource MaterialDesignHeadline6TextBlock}" Margin="10,0,0,0"/>
+                                    <TextBlock Text="{Binding RigelMiner.Config.Name, StringFormat={}{0} Settings}" Style="{StaticResource MaterialDesignHeadline6TextBlock}" Margin="10,0,0,0"/>
                                 </StackPanel>
 
-                                <CheckBox Content="Enable Rigel Miner" IsChecked="{Binding RigelMiner.Config.Enabled}" Margin="0,0,0,10"/>
+                                <CheckBox Content="{Binding RigelMiner.Config.Name, StringFormat=Enable {0}}" IsChecked="{Binding RigelMiner.Config.Enabled}" Margin="0,0,0,10"/>
 
-                                <TextBox Text="{Binding RigelMiner.Config.ExecutablePath}" materialDesign:HintAssist.Hint="Executable Path (e.g. C:\miners\rigel.exe)" Style="{StaticResource MaterialDesignFloatingHintTextBox}" Margin="0,0,0,10"/>
-                                <TextBox Text="{Binding RigelMiner.Config.Algorithm}" materialDesign:HintAssist.Hint="Algorithm (e.g. nexapow)" Style="{StaticResource MaterialDesignFloatingHintTextBox}" Margin="0,0,0,10"/>
+                                <TextBox Text="{Binding RigelMiner.Config.ExecutablePath}" materialDesign:HintAssist.Hint="Executable Path (e.g. C:\miners\SRBMiner-MULTI.exe or rigel.exe)" Style="{StaticResource MaterialDesignFloatingHintTextBox}" Margin="0,0,0,10"/>
+                                <TextBox Text="{Binding RigelMiner.Config.Algorithm}" materialDesign:HintAssist.Hint="Algorithm (e.g. quantus)" Style="{StaticResource MaterialDesignFloatingHintTextBox}" Margin="0,0,0,10"/>
                                 <TextBox Text="{Binding RigelMiner.Config.PoolUrl}" materialDesign:HintAssist.Hint="Pool URL (stratum+tcp://...)" Style="{StaticResource MaterialDesignFloatingHintTextBox}" Margin="0,0,0,10"/>
                                 <TextBox Text="{Binding RigelMiner.Config.WalletAddress}" materialDesign:HintAssist.Hint="Wallet Address" Style="{StaticResource MaterialDesignFloatingHintTextBox}" Margin="0,0,0,15"/>
 

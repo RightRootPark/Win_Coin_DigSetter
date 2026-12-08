@@ -115,3 +115,7 @@
 - [x] UX 개선: 설정 저장 안내 문구 교정 및 채굴기 자동 재시작 확인 추가 (2026-11-25) <!-- id: 32 -->
     - [x] 프로그램 재시작 안내를 채굴기 재시작 기준(트레이/스텔스 시작 옵션만 프로그램 재시작)으로 정확히 교정
     - [x] 저장·자동설정·초기화 시 채굴기 실행 중이면 즉시 Stop -> Start 재시작 여부를 묻는 `NotifySettingsSavedAndPromptRestart` / `RestartRunningMinersAsync` 구현
+- [x] 유지보수: unMineable NexaPow 폐지 대응 — SRBMiner-MULTI 및 Quantus 전환 (2026-12-08) <!-- id: 33 -->
+    - [x] GTX 1060 3GB 실측 시험: PearlPoW(`pearlhash`, E1008 실패) 대비 Quantus(`quantus`, ~43 MH/s, VRAM 1.35 GB) 선정
+    - [x] `MinerConfig.cs`, `MinerViewModel.cs`, `MainViewModel.cs`, `MainWindow.xaml`, `download_miners.ps1` SRBMiner-MULTI 동적 지원 및 16종 CLI 옵션 UI 통합
+    - [x] 운영 `settings.json` 전환 및 90초+ 실전 `Quantus` 채굴 검증
