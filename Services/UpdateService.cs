@@ -23,6 +23,21 @@ public record UpdateInfo(
     bool IsUpdateAvailable);
 
 /// <summary>
+/// Thrown when the GitHub REST API reports its rate limit is exhausted (403/429).
+/// GitHub API 요청 한도 초과(403/429) 시 발생. ResetUtc까지 API 호출 보류. 261208Pjg
+/// </summary>
+public sealed class GitHubRateLimitException : InvalidOperationException
+{
+    public DateTime ResetUtc { get; }
+
+    public GitHubRateLimitException(DateTime resetUtc)
+        : base($"GitHub API 요청 한도 초과. {resetUtc.ToLocalTime():HH:mm} 이후 다시 시도하세요.")
+    {
+        ResetUtc = resetUtc;
+    }
+}
+
+/// <summary>
 /// Checks GitHub Releases, verifies SHA-256 checksums, stages single-file updates, and replaces the running executable.
 /// GitHub Releases 조회, SHA-256 무결성 검증, 단일 파일 업데이트 스테이징 및 자가 교체를 담당함.
 /// </summary>
@@ -37,6 +52,126 @@ public static class UpdateService
 
     private static readonly HttpClient ApiHttp = CreateHttpClient(TimeSpan.FromSeconds(15));
     private static readonly HttpClient NoRedirectHttp = CreateNoRedirectHttpClient(TimeSpan.FromSeconds(15));
+
+    // Process-wide API block (UTC) shared by app-update and miner-download fallbacks.
+    // 앱 업데이트/마이너 다운로드 API 폴백 공용 차단 시각 (UTC). 261208Pjg
+    private static readonly object RateLimitLock = new();
+    private static DateTime _apiBlockedUntilUtc = DateTime.MinValue;
+
+    // Extra random delay (s) after reset so many PCs behind one IP do not retry at the same second.
+    // 리셋 직후 동일 공인 IP 다수 PC 동시 재요청 분산용 추가 지연 (초). 261208Pjg
+    private const int RateLimitJitterMinSec = 30;
+    private const int RateLimitJitterMaxSec = 300;
+
+    // Bounds for the computed block window / 차단 시간 하한·상한
+    private static readonly TimeSpan RateLimitMinBlock = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan RateLimitMaxBlock = TimeSpan.FromHours(2);
+
+    /// <summary>
+    /// Raised (on a background thread) when a new or longer API block starts; used to persist it across restarts.
+    /// 새 API 차단(또는 연장) 발생 시 알림 (백그라운드 스레드). 재시작 후 유지를 위한 settings.json 저장용. 261208Pjg
+    /// </summary>
+    public static event Action<DateTime>? ApiRateLimited;
+
+    /// <summary>
+    /// Restores a persisted block (UTC) at startup. Past values are ignored; values beyond the max window are clamped.
+    /// 저장된 차단 시각 복원. 이미 지난 값은 무시, 최대 차단 범위(2시간 + 지연 상한) 초과 시 잘라냄. 261208Pjg
+    /// </summary>
+    public static void RestoreApiBlock(DateTime? untilUtc)
+    {
+        if (untilUtc is not DateTime until) return;
+        until = until.Kind switch
+        {
+            DateTimeKind.Local => until.ToUniversalTime(),
+            DateTimeKind.Unspecified => DateTime.SpecifyKind(until, DateTimeKind.Utc),
+            _ => until
+        };
+
+        DateTime now = DateTime.UtcNow;
+        if (until <= now) return;
+        DateTime maxUntil = now + RateLimitMaxBlock + TimeSpan.FromSeconds(RateLimitJitterMaxSec);
+        if (until > maxUntil) until = maxUntil;
+
+        lock (RateLimitLock)
+        {
+            if (until > _apiBlockedUntilUtc) _apiBlockedUntilUtc = until;
+        }
+    }
+
+    /// <summary>Non-null while GitHub API calls are suspended. / API 호출 보류 중이면 해제 시각(UTC) 반환.</summary>
+    public static DateTime? ApiRateLimitedUntilUtc
+    {
+        get
+        {
+            lock (RateLimitLock)
+            {
+                return DateTime.UtcNow < _apiBlockedUntilUtc ? _apiBlockedUntilUtc : null;
+            }
+        }
+    }
+
+    // GET a GitHub REST API URL with rate-limit awareness; caller disposes the response.
+    // 요청 한도 인지형 GitHub API GET. 한도 초과 시 GitHubRateLimitException, 기타 실패 시 HttpRequestException. 261208Pjg
+    private static async Task<HttpResponseMessage> GetGitHubApiAsync(string url, CancellationToken ct)
+    {
+        DateTime? blockedUntil = ApiRateLimitedUntilUtc;
+        if (blockedUntil != null) throw new GitHubRateLimitException(blockedUntil.Value);
+
+        var resp = await ApiHttp.GetAsync(url, ct).ConfigureAwait(false);
+        if (TryGetRateLimitReset(resp, out DateTime resetUtc))
+        {
+            resp.Dispose();
+            bool extended;
+            lock (RateLimitLock)
+            {
+                extended = resetUtc > _apiBlockedUntilUtc;
+                if (extended) _apiBlockedUntilUtc = resetUtc;
+                resetUtc = _apiBlockedUntilUtc;
+            }
+            if (extended)
+            {
+                try { ApiRateLimited?.Invoke(resetUtc); } catch { /* Listener failure must not mask the rate limit */ }
+            }
+            throw new GitHubRateLimitException(resetUtc);
+        }
+
+        if (!resp.IsSuccessStatusCode)
+        {
+            var code = resp.StatusCode;
+            resp.Dispose();
+            throw new HttpRequestException($"GitHub API 응답 오류 ({(int)code} {code}).", null, code);
+        }
+        return resp;
+    }
+
+    // Detects primary/secondary rate limits: 429, or 403 with X-RateLimit-Remaining: 0 / Retry-After.
+    // 1차·2차 요청 한도 판별: 429, 또는 Remaining=0/Retry-After가 있는 403. 일반 403(권한)은 제외.
+    internal static bool TryGetRateLimitReset(HttpResponseMessage resp, out DateTime resetUtc)
+    {
+        DateTime now = DateTime.UtcNow;
+        resetUtc = now;
+        int code = (int)resp.StatusCode;
+        if (code != 403 && code != 429) return false;
+
+        bool remainingZero = resp.Headers.TryGetValues("X-RateLimit-Remaining", out var rem) &&
+                             rem.FirstOrDefault()?.Trim() == "0";
+        var retryAfter = resp.Headers.RetryAfter;
+        if (code == 403 && !remainingZero && retryAfter == null) return false;
+
+        DateTime target = now + TimeSpan.FromMinutes(60); // GitHub primary window default / 기본 1시간 창
+        if (retryAfter?.Delta is TimeSpan delta) target = now + delta;
+        else if (retryAfter?.Date is DateTimeOffset date) target = date.UtcDateTime;
+        else if (resp.Headers.TryGetValues("X-RateLimit-Reset", out var reset) &&
+                 long.TryParse(reset.FirstOrDefault(), out long epochSec))
+        {
+            target = DateTimeOffset.FromUnixTimeSeconds(epochSec).UtcDateTime; // Unix epoch (s) / 유닉스 시간(초)
+        }
+
+        if (target < now + RateLimitMinBlock) target = now + RateLimitMinBlock;
+        if (target > now + RateLimitMaxBlock) target = now + RateLimitMaxBlock;
+        resetUtc = target.AddSeconds(Random.Shared.Next(RateLimitJitterMinSec, RateLimitJitterMaxSec + 1));
+        return true;
+    }
 
     private static HttpClient CreateNoRedirectHttpClient(TimeSpan timeout)
     {
@@ -171,8 +306,7 @@ public static class UpdateService
 
     private static async Task<UpdateInfo?> CheckForUpdateViaApiAsync(CancellationToken ct)
     {
-        using var resp = await ApiHttp.GetAsync(LatestReleaseApiUrl, ct).ConfigureAwait(false);
-        resp.EnsureSuccessStatusCode();
+        using var resp = await GetGitHubApiAsync(LatestReleaseApiUrl, ct).ConfigureAwait(false);
 
         string json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         using var doc = JsonDocument.Parse(json);
@@ -301,6 +435,23 @@ public static class UpdateService
             ? Path.Combine(Path.GetTempPath(), $"emc_dl_{Guid.NewGuid():N}.zip")
             : stagedExePath;
 
+        // SHA-256 is mandatory: retry SHA256SUMS.txt once next to the asset, abort if still missing.
+        // SHA-256 필수: 체크섬 누락 시 같은 릴리즈의 SHA256SUMS.txt 1회 재조회, 그래도 없으면 업데이트 중단. 261208Pjg
+        string? expectedSha256 = info.ExpectedSha256;
+        if (string.IsNullOrEmpty(expectedSha256))
+        {
+            string? shaUrl = BuildSiblingAssetUrl(info.DownloadUrl, "SHA256SUMS.txt");
+            if (shaUrl != null)
+            {
+                expectedSha256 = await FetchExpectedSha256Async(shaUrl, info.AssetName, ct).ConfigureAwait(false);
+            }
+        }
+        if (string.IsNullOrEmpty(expectedSha256))
+        {
+            throw new InvalidOperationException(
+                $"릴리즈 {info.TagName}에서 {info.AssetName}의 SHA-256 체크섬(SHA256SUMS.txt)을 확인하지 못해 업데이트를 중단함.");
+        }
+
         if (File.Exists(stagedExePath)) File.Delete(stagedExePath);
 
         try
@@ -327,13 +478,10 @@ public static class UpdateService
                 }
             }
 
-            if (!string.IsNullOrEmpty(info.ExpectedSha256))
+            string actualSha = await ComputeSha256Async(downloadTempPath, ct).ConfigureAwait(false);
+            if (!actualSha.Equals(expectedSha256, StringComparison.OrdinalIgnoreCase))
             {
-                string actualSha = await ComputeSha256Async(downloadTempPath, ct).ConfigureAwait(false);
-                if (!actualSha.Equals(info.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new InvalidOperationException($"SHA-256 무결성 검증 실패 (예상: {info.ExpectedSha256[..12]}..., 실제: {actualSha[..12]}...).");
-                }
+                throw new InvalidOperationException($"SHA-256 무결성 검증 실패 (예상: {expectedSha256[..12]}..., 실제: {actualSha[..12]}...).");
             }
 
             if (info.AssetName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
@@ -366,6 +514,15 @@ public static class UpdateService
                 try { File.Delete(downloadTempPath); } catch { }
             }
         }
+    }
+
+    // ".../releases/download/{tag}/{asset}" -> ".../releases/download/{tag}/{siblingName}" / 같은 릴리즈의 다른 에셋 URL
+    internal static string? BuildSiblingAssetUrl(string? assetUrl, string siblingName)
+    {
+        if (string.IsNullOrWhiteSpace(assetUrl)) return null;
+        int slash = assetUrl.LastIndexOf('/');
+        if (slash <= 0 || !assetUrl.Contains("/releases/download/", StringComparison.OrdinalIgnoreCase)) return null;
+        return assetUrl[..(slash + 1)] + Uri.EscapeDataString(siblingName);
     }
 
     private static async Task<string> ComputeSha256Async(string filePath, CancellationToken ct)
@@ -503,8 +660,7 @@ public static class UpdateService
         // 2. Fallback: GitHub REST API
         if (string.IsNullOrEmpty(zipUrl))
         {
-            using var resp = await ApiHttp.GetAsync(releaseApiUrl, ct).ConfigureAwait(false);
-            resp.EnsureSuccessStatusCode();
+            using var resp = await GetGitHubApiAsync(releaseApiUrl, ct).ConfigureAwait(false);
 
             string json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);

@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Input;
 using System.ComponentModel;
@@ -348,13 +349,24 @@ public class MainViewModel : INotifyPropertyChanged
         bool hadXmrigWallet = !string.IsNullOrWhiteSpace(XmrigMiner.Config.WalletAddress);
         bool hadRigelWallet = !string.IsNullOrWhiteSpace(RigelMiner.Config.WalletAddress);
         ApplyFactoryDefaults(overwrite: false);
-        if (!hadXmrigWallet || !HasWorkerSuffix(XmrigMiner.Config.WalletAddress))
+        // Worker = "{PC명}_{MachineId}_CPU/GPU". Legacy auto names "{PC명}_CPU/GPU" are migrated; custom names are kept.
+        // 워커명에 MachineId 추가. 구버전 자동 워커명만 새 형식으로 이전하고 사용자 지정 이름은 유지. 261208Pjg
+        bool workerMigrated = false;
+        bool legacyCpuWorker = WorkerIdentity.IsLegacyAutoWorker(GetWorkerName(XmrigMiner.Config.WalletAddress), "CPU");
+        bool legacyGpuWorker = WorkerIdentity.IsLegacyAutoWorker(GetWorkerName(RigelMiner.Config.WalletAddress), "GPU");
+        if (!hadXmrigWallet || !HasWorkerSuffix(XmrigMiner.Config.WalletAddress) || legacyCpuWorker)
         {
-            XmrigMiner.Config.WalletAddress = NormalizeWalletWorker(XmrigMiner.Config.WalletAddress, $".{Environment.MachineName}_CPU");
+            XmrigMiner.Config.WalletAddress = NormalizeWalletWorker(XmrigMiner.Config.WalletAddress, WorkerIdentity.CpuSuffix);
+            workerMigrated |= legacyCpuWorker;
         }
-        if (!hadRigelWallet || !HasWorkerSuffix(RigelMiner.Config.WalletAddress))
+        if (!hadRigelWallet || !HasWorkerSuffix(RigelMiner.Config.WalletAddress) || legacyGpuWorker)
         {
-            RigelMiner.Config.WalletAddress = NormalizeWalletWorker(RigelMiner.Config.WalletAddress, $".{Environment.MachineName}_GPU");
+            RigelMiner.Config.WalletAddress = NormalizeWalletWorker(RigelMiner.Config.WalletAddress, WorkerIdentity.GpuSuffix);
+            workerMigrated |= legacyGpuWorker;
+        }
+        if (workerMigrated)
+        {
+            SaveConfig(); // Persist migrated worker names / 이전된 워커명 settings.json 반영
         }
         SyncGpuSelectorsFromConfig();
         RigelMiner.Config.PropertyChanged += (_, e) =>
@@ -393,6 +405,9 @@ public class MainViewModel : INotifyPropertyChanged
         RigelMiner.AlertRaised += OnMinerAlertRaised;
         
         UpdateStealthStatus(); // Initial state
+
+        // Persist GitHub API blocks so they survive restarts / API 차단 시각을 settings.json에 저장해 재시작 후에도 유지. 261208Pjg
+        UpdateService.ApiRateLimited += OnGitHubApiRateLimited;
 
         // Non-blocking startup checks / 기동 지연 방지를 위한 비동기 초기화
         _ = LoadStartupTaskStatusAsync();
@@ -463,6 +478,13 @@ public class MainViewModel : INotifyPropertyChanged
         {
             return;
         }
+        if (UpdateService.ApiRateLimitedUntilUtc is DateTime apiBlockedUntil)
+        {
+            // Pause auto-check whenever the GitHub API is blocked anywhere in the app (update, miner download, restored block).
+            // 앱 어디서든(업데이트·마이너 다운로드·재시작 복원) API 차단 중이면 자동 확인도 보류. 261208Pjg
+            UpdateStatusText = $"GitHub API rate limited - auto-check paused until {apiBlockedUntil.ToLocalTime():HH:mm} ({errorTitle})";
+            return;
+        }
 
         _lastAutoUpdateCheckUtc = DateTime.UtcNow;
         IsUpdateBusy = true;
@@ -493,6 +515,12 @@ public class MainViewModel : INotifyPropertyChanged
             {
                 UpdateStatusText = $"Checked after {errorTitle}: already up to date ({CurrentVersionText})";
             }
+        }
+        catch (GitHubRateLimitException ex)
+        {
+            // Global block is already set by UpdateService; next auto-check is skipped until ex.ResetUtc.
+            // 전역 차단은 UpdateService가 설정함. 리셋 시각까지 다음 자동 확인 생략. 261208Pjg
+            UpdateStatusText = $"GitHub rate limited ({errorTitle}) - next auto-check after {ex.ResetUtc.ToLocalTime():HH:mm}";
         }
         catch (Exception ex)
         {
@@ -1164,14 +1192,13 @@ public class MainViewModel : INotifyPropertyChanged
             XmrigMiner.Config.ExtraArguments = SetRandomXMode(XmrigMiner.Config.ExtraArguments, randomXMode);
 
             // 2.5 Normalize Worker Suffixes
-            string machineName = Environment.MachineName;
             if (!string.IsNullOrWhiteSpace(XmrigMiner.Config.WalletAddress))
             {
-                XmrigMiner.Config.WalletAddress = NormalizeWalletWorker(XmrigMiner.Config.WalletAddress, $".{machineName}_CPU");
+                XmrigMiner.Config.WalletAddress = NormalizeWalletWorker(XmrigMiner.Config.WalletAddress, WorkerIdentity.CpuSuffix);
             }
             if (!string.IsNullOrWhiteSpace(RigelMiner.Config.WalletAddress))
             {
-                RigelMiner.Config.WalletAddress = NormalizeWalletWorker(RigelMiner.Config.WalletAddress, $".{machineName}_GPU");
+                RigelMiner.Config.WalletAddress = NormalizeWalletWorker(RigelMiner.Config.WalletAddress, WorkerIdentity.GpuSuffix);
             }
 
             // 3. Multi-GPU NVIDIA & Profit-Optimal Auto Configuration
@@ -1256,7 +1283,7 @@ public class MainViewModel : INotifyPropertyChanged
                 $"RAM: {ramText} (RandomX mode: {randomXMode})\n" +
                 $"CPU Hint: {threads} / {coreCount} threads\n" +
                 $"GPU: {gpuSummary}\n" +
-                $"Workers: .{machineName}_CPU / _GPU";
+                $"Workers: .{WorkerIdentity.WorkerBaseName}_CPU / _GPU";
             NotifySettingsSavedAndPromptRestart(autoConfigSummary, "Auto Configure");
         }
         catch (Exception ex)
@@ -1320,6 +1347,17 @@ public class MainViewModel : INotifyPropertyChanged
         string basePart = hashIdx >= 0 ? wallet[..hashIdx] : wallet;
         int colonIdx = basePart.IndexOf(':');
         return basePart.IndexOf('.', Math.Max(0, colonIdx + 1)) > 0;
+    }
+
+    // Worker part between the first '.' (after optional "COIN:") and the '#' referral / 지갑 문자열에서 워커명만 추출. 261208Pjg
+    private static string? GetWorkerName(string? wallet)
+    {
+        if (string.IsNullOrWhiteSpace(wallet)) return null;
+        int hashIdx = wallet.IndexOf('#');
+        string basePart = hashIdx >= 0 ? wallet[..hashIdx] : wallet;
+        int colonIdx = basePart.IndexOf(':');
+        int dotIdx = basePart.IndexOf('.', Math.Max(0, colonIdx + 1));
+        return dotIdx > 0 ? basePart[(dotIdx + 1)..].Trim() : null;
     }
 
     private static string NormalizeWalletWorker(string wallet, string suffix)
@@ -1528,6 +1566,7 @@ public class MainViewModel : INotifyPropertyChanged
                         IsStealthMode = true;
                     }
                     IsAutoApplyUpdateOnError = config.IsAutoApplyUpdateOnError;
+                    UpdateService.RestoreApiBlock(config.GitHubApiBlockedUntilUtc);
 
                     return config;
                 }
@@ -1553,7 +1592,8 @@ public class MainViewModel : INotifyPropertyChanged
             IsStartInTrayEnabled = IsStartInTrayEnabled,
             IsStartInStealthEnabled = IsStartInStealthEnabled,
             IdleMiningStartDelay = IdleMiningStartDelay,
-            IsAutoApplyUpdateOnError = IsAutoApplyUpdateOnError
+            IsAutoApplyUpdateOnError = IsAutoApplyUpdateOnError,
+            GitHubApiBlockedUntilUtc = UpdateService.ApiRateLimitedUntilUtc
         };
 
         try
@@ -1636,8 +1676,41 @@ public class MainViewModel : INotifyPropertyChanged
         }
     }
 
+    // Called from a background thread by UpdateService; marshal to UI thread so file writes never overlap SaveConfig.
+    // UpdateService 백그라운드 스레드에서 호출됨 -> UI 스레드로 넘겨 SaveConfig와 파일 쓰기 충돌 방지. 261208Pjg
+    private void OnGitHubApiRateLimited(DateTime untilUtc)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher == null)
+        {
+            PersistApiBlockToConfig(ConfigFile, untilUtc);
+            return;
+        }
+
+        dispatcher.BeginInvoke(() =>
+        {
+            PersistApiBlockToConfig(ConfigFile, untilUtc);
+            UpdateStatusText = $"GitHub API rate limited - API calls paused until {untilUtc.ToLocalTime():HH:mm}";
+        });
+    }
+
+    // Updates only GitHubApiBlockedUntilUtc in settings.json, so unsaved UI edits are never written implicitly.
+    // settings.json의 차단 시각 필드만 갱신 (저장 안 한 화면 편집값이 같이 저장되지 않도록 SaveConfig 미사용). 261208Pjg
+    internal static void PersistApiBlockToConfig(string configPath, DateTime? untilUtc)
+    {
+        try
+        {
+            if (!File.Exists(configPath)) return;
+            if (JsonNode.Parse(File.ReadAllText(configPath)) is not JsonObject root) return;
+            root[nameof(AppConfig.GitHubApiBlockedUntilUtc)] = untilUtc.HasValue ? JsonValue.Create(untilUtc.Value) : null;
+            File.WriteAllText(configPath, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch { /* Best-effort: block still applies in memory for this run / 실패해도 현재 실행 중에는 메모리 차단 유지 */ }
+    }
+
     public void Cleanup()
     {
+        UpdateService.ApiRateLimited -= OnGitHubApiRateLimited;
         _idleTimer.Stop();
         _unmineableTimer.Stop();
         
