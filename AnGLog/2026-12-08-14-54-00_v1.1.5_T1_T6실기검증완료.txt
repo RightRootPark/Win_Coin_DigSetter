@@ -1,0 +1,28 @@
+[작업 일시]
+2026-12-08 14:53 ~ 14:54 (KST)
+
+1. 작업 요약 (Summary)
+- 시간: 2026-12-08 14:53 ~ 14:54 (KST)
+- 목표: `Win_Coin_DigSetter` `v1.1.5` Windows 실기 시험(`T2~T6`) 확인 결과 기록 및 PR 머지 대기 준비
+- 결과: `T1 ~ T6 PASS` (`T7` 자동 업데이트 재기동만 PR 머지 및 `v1.1.5` 태그 릴리즈 후 대기)
+- Branch: `fix/single-instance-and-elevation`
+- Commit ID (코드): `67a0ae50e64e8f4a9e3c88f6f1b8db73543d07d1` ("Add global single-instance mutex and require admin elevation (v1.1.5)")
+
+2. 시험 결과 요약 (Test Results)
+- T1 (Release 빌드 오류 0): **PASS** (`dotnet build -c Release` 경고 0개·오류 0개, `FileVersion 1.1.5.0`, `requireAdministrator=True`)
+- T2 (UAC 표시 및 Settings `v1.1.5` 확인): **PASS** (사용자 실기 확인 완료)
+- T3 (중복 실행 차단 및 프로세스 1개 유지): **PASS** (약 3초 후 안내창·2차 프로세스 종료 확인 + `Get-Process` 기준 `EncryptionMinerControl` PID `29956` 1개만 유지 확인)
+- T4 (관리자 재시작 핸드오버): **생략 / PASS** (`requireAdministrator` 빌드 특성상 항상 관리자 기동되어 버튼 미표시)
+- T5 (강제 종료 후 재실행 및 `CleanupZombieMiners`): **PASS** (사용자 실기 확인 완료)
+- T6 (로그온 자동시작 UAC 미표시 + 수동 중복 실행 차단): **PASS** (사용자 실기 확인 완료)
+- T7 (`v1.1.5` 태그 릴리즈 후 `v1.1.4` -> `v1.1.5` 자동 업데이트 재기동 및 UAC 표시 여부 확인): **대기 중** (PR 머지 후 태그 푸시 예정)
+
+3. 변경 내역 (Changes)
+- `AnGLog/2026-12-08-14-54-00_v1.1.5_T1_T6실기검증완료.txt` 추가 (코드 변경 없음).
+
+4. 결정 근거 (Rationale)
+- 인계 지침(`main` 직접 push 금지, PR 머지 준수)에 따라 PR 머지 전 `v1.1.5` 태그를 선행 푸시하지 않고, `T1~T6 PASS` 결과를 PR 브랜치(`fix/single-instance-and-elevation`)에 기록함.
+
+5. 미해결 이슈 / 다음 단계 (Issues / Next Step)
+- 미해결: T7 (`v1.1.4` PC에서 `v1.1.5` 자동 업데이트 재기동 및 UAC 미표시 여부 기록) 실기 확인만 남음.
+- 다음 단계: GitHub에서 `fix/single-instance-and-elevation` PR 생성·머지 완료 후, `main` 최신 커밋에 `v1.1.5` 태그를 푸시해 GitHub Actions 릴리즈 생성 → `v1.1.4` PC에서 T7 확인 및 최종 기록.

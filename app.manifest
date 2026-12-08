@@ -16,7 +16,9 @@
             Remove this element if your application requires this virtualization for backward
             compatibility.
         -->
-        <requestedExecutionLevel level="asInvoker" uiAccess="false" />
+        <!-- Always run elevated so process control, sleep prevention and self-update behave identically on every PC. -->
+        <!-- 실행 경로와 무관하게 항상 관리자 권한으로 통일 (PC별 권한 차이 제거). 261208Pjg -->
+        <requestedExecutionLevel level="requireAdministrator" uiAccess="false" />
       </requestedPrivileges>
     </security>
   </trustInfo>
