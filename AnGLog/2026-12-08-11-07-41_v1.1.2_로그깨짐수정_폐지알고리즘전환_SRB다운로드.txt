@@ -1,0 +1,37 @@
+[작업 일시]
+2026-12-08 11:04 ~ 11:08 (KST)
+
+1. 작업 요약 (Summary)
+- 시간: 2026-12-08 11:04 ~ 11:08 (KST)
+- 목표: `v1.1.2` 구현 — ① 마이너 로그 한글·온도 기호 깨짐 및 ANSI 코드 제거, ② 시작 시 폐지된 GPU 알고리즘(`nexapow` 등) 자동 전환, ③ 앱 내 공식 GitHub `SRBMiner-MULTI` 원클릭 다운로드(`DOWNLOAD SRBMINER`)
+- 결과: 성공 (빌드 경고 0개·오류 0개, 운영 폴더 `.exe` v1.1.2 배포·SHA-256 일치·스모크 `1,156ms` 통과, `v1.1.2` 태그 릴리즈 트리거 완료)
+- Commit ID: 291a9209b36db89554d8aab45b815e159afcb274 (코드·UI·버전·문서)
+
+2. 변경 내역 (Changes)
+- `Services/ProcessManager.cs` (+9 / -2)
+  - `ProcessStartInfo`에 `StandardOutputEncoding = Encoding.UTF8`, `StandardErrorEncoding = Encoding.UTF8` 지정해 Windows CP949 오디코딩으로 인한 한글/기호 깨짐(`?뚮젮吏?...`, `72째C`) 해결함.
+  - `AnsiEscapeRegex` (`\x1B\[[0-9;?]*[ -/]*[@-~]`)로 `[38;5;11m`, `[0m` 등 터미널 색상 코드 제거함.
+- `Services/UpdateService.cs` (+107 / -0)
+  - `DownloadAndInstallSrbMinerAsync()` 추가: `doktor83/SRBMiner-Multi` 최신 릴리즈에서 `win64.zip` 다운로드 후 `Miners\SRBMiner-MULTI.exe` 및 `WinRing0x64.sys` 추출·PE 검증.
+  - Windows Defender 차단(`0x800700E1` 등) 시 `Miners` 폴더 제외 경로 추가 안내 메시지로 변환함.
+- `ViewModels/MainViewModel.cs` (+107 / -1)
+  - `MigrateDeprecatedGpuConfigOnStartup()` 추가: 시작 시 `nexapow`/`xelishash`/`karlsenhash` 등 폐지 알고리즘이 남아 있으면 `SRBMiner-MULTI.exe` 존재 시 즉시 `quantus`로 자동 전환 저장하고, 미설치 시 `UpdateStatusText`로 `DOWNLOAD SRBMINER` 안내함.
+  - `DownloadSrbMinerCommand` (`DownloadSrbMinerAsync()`) 추가: 실행 중 마이너 중지 후 다운로드·설정 전환·재시작 확인 수행.
+  - `AutoConfigure()`의 Rigel fallback 요약에 `DOWNLOAD SRBMINER` 권장 문구 추가.
+- `Views/MainWindow.xaml` (+19 / -4)
+  - Settings 탭 GPU Settings 카드 우측 상단에 `DOWNLOAD SRBMINER` 버튼 추가.
+- `EncryptionMinerControl.csproj` (+3 / -3), `Docs/task.md` (+4 / -0)
+  - 버전 `1.1.2` (`1.1.2.0`) 상향 및 `id: 36` 기록.
+- 운영 배포 (`C:\DTshare\Utility\EncryptionMinerControl_Release260202\EncryptionMinerControl.exe`)
+  - `.bak_20261208_3` 백업 후 v1.1.2 교체 (`173,594,034 bytes`, SHA-256 `82FE77D656424AF89725DAC3C3C3774A607CF5E53391161F20C2720803011B5765`).
+
+3. 결정 근거 (Rationale)
+- 자동 업데이터가 각 PC의 `settings.json`과 `Miners\`는 보존하도록 설계되어 있으므로, 기존 다른 GPU PC가 업데이트된 직후에도 `settings.json`에 폐지된 `rigel.exe` + `nexapow`가 남아 `Rigel (GPU)`로 표시되는 현상을 앱 내부에서 자력 해결할 수 있게 함.
+- `SRBMiner-MULTI` 미설치 PC에서도 사용자가 별도 웹사이트에 가지 않고 Settings의 `DOWNLOAD SRBMINER` 버튼 한 번으로 최신 버전을 받고 `Quantus`로 자동 전환할 수 있게 함.
+
+4. 미해결 이슈 (Issues)
+- 없음 (`v1.1.2` GitHub Actions 빌드 완료 후 다른 GPU PC에서 `v1.1.1 → v1.1.2` 업데이트 시 로그 한글 정상화·`DOWNLOAD SRBMINER` 동작 확인 권장).
+- 주의: Windows Defender(`PUAProtection`)가 활성화된 PC에서는 `DOWNLOAD SRBMINER` 전 `Miners` 폴더를 Defender 제외 목록에 등록해야 차단이 발생하지 않음.
+
+5. 다음 단계 (Next Step)
+- GitHub Actions `v1.1.2` 릴리즈 완료 후, 다른 GPU PC에서 `CHECK UPDATE` → `v1.1.2` 업데이트 및 `DOWNLOAD SRBMINER`로 `Quantus` 전환·로그 깨짐 해결 여부를 최종 확인함.
