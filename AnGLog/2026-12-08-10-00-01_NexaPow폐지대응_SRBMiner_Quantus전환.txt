@@ -1,0 +1,40 @@
+[작업 일시]
+2026-12-08 09:43 ~ 10:00 (KST)
+
+1. 작업 요약 (Summary)
+- 시간: 2026-12-08 09:43 ~ 10:00 (KST)
+- 목표: unMineable `NexaPow` 풀 폐지(`os error 11001`) 대응 — 대체 알고리즘 실측 및 `SRBMiner-MULTI` + `Quantus` 통합·전환
+- 결과: 성공 (GTX 1060 3GB 기준 `Quantus` `43.11 MH/s` 실측 확인, 빌드 경고/오류 0개, 운영 폴더 `.exe` 및 `settings.json` 배포·검증 완료)
+- Commit ID: aaf448d992bfdfc383833fb6d927ad15c48fecf6 (코드·UI·문서)
+
+2. 변경 내역 (Changes)
+- `Models/MinerConfig.cs` (+15 / -2)
+  - 기존 JSON `MinerType.Rigel (1)` 하위 호환성을 유지한 채 `IsSrbMiner` 읽기 전용 프로퍼티와 동적 `Name`(`SRBMiner (GPU)` / `Rigel (GPU)`) 추가. `ExecutablePath` 변경 시 `IsSrbMiner`/`Name` 알림 전파.
+- `ViewModels/MinerViewModel.cs` (+83 / -15)
+  - `ExecutablePath` 변경 시 `IsSrbMiner` 전환을 감지해 `InitializeOptions()` 및 `SyncOptionsFromArguments()` 자동 재실행.
+  - `CreateSrbMinerOptionDefs()` 신규 추가(16종: `--disable-cpu`, `--gpu-off-temperature`, `--gpu-fan0`, `--gpu-plimit0`, `--gpu-intensity`, `--gpu-cclock0`, `--gpu-mclock0`, `--gpu-coffset0`, `--gpu-moffset0`, `--gpu-id`, `--hashrate-report-interval`, `--log-file`, `--log-file-mode`, `--tls`, `--extended-log`, `--disable-worker-watchdog`).
+  - `BuildArguments()`에 `IsSrbMiner` 분기 추가(`--pool`에서 `stratum+ssl://` 등 스킴 제거 + `:443`/`ssl://` 시 `--tls true` 자동 보완, `--algorithm`, `--wallet`, `--password x`, `--disable-cpu`).
+  - `RotateLogIfNeeded()`로 XMRig + SRBMiner 공용 10MB 로그 로테이션 일반화 및 `InspectLogLine()`에 SRBMiner 풀 연결 오류 패턴 보강.
+- `ViewModels/MainViewModel.cs` (+80 / -18)
+  - `ResolvePreferredGpuMinerPath()`(`Miners\SRBMiner-MULTI.exe` 우선 탐색), `CleanupZombieMiners()` 내 `"SRBMiner-MULTI"` 정리 추가.
+  - `AutoConfigure()`(SRBMiner 사용 시 2,000 MiB 기준 및 `quantus` / `quantus-asia.unmineable.com:443` 설정), `ApplyFactoryDefaults()`, `ResetToBatchDefaults()`에 SRBMiner 지원 반영.
+- `Views/MainWindow.xaml` (+9 / -9)
+  - Dashboard·Monitoring·Settings GPU 카드 제목 및 Enable 체크박스를 `{Binding RigelMiner.Config.Name}` 기반으로 동적 바인딩.
+- `Dist/download_miners.ps1` (+1 / -0), `Docs/task.md` (+4 / -0)
+  - `download_miners.ps1`에 `doktor83/SRBMiner-Multi` 다운로드 추가, `task.md` `id: 33` 기록.
+- 운영 환경(`C:\DTshare\Utility\EncryptionMinerControl_Release260202\`)
+  - `Miners\SRBMiner-MULTI.exe` (`35,016,192 bytes`, v3.9.3) + `WinRing0x64.sys` 직속 배치.
+  - `EncryptionMinerControl.exe` 백업(`.bak_20261208`) 후 단일 파일 교체 완료 (`173,557,170 bytes`, SHA-256 `AEDEDB7A78D69D4809C75B0303D4A3F2901648DDBB31950BB638EF294D1FD419`).
+  - `settings.json` 백업(`settings.json.bak_20261208_quantus`) 후 GPU 항목을 `SRBMiner-MULTI.exe` + `quantus`로 전환(XMRig 및 전역 설정 보존).
+
+3. 결정 근거 (Rationale)
+- unMineable이 2026-11-27자로 `Nexa(NEXA)`/`NexaPow`를 공식 폐지해 `2026-12-07 17:26`부터 DNS(`os error 11001`)가 중단됨.
+- GTX 1060 3GB 실측 비교 결과 `PearlPoW`(`pearlhash`)는 `Pearl backend error E1008`로 초기화 불가(`0.00 H/s`)였던 반면, `Quantus`(`quantus`)는 VRAM `1.33~1.43 GB`만 사용하며 평균 `43.11 MH/s`, GPU 100%, 온도 `57~68°C`, `HW=0`으로 안정 가동됨.
+- `MinerType` enum을 변경하지 않고 `ExecutablePath` 기반 `IsSrbMiner` 판별을 택함으로써 기존 `settings.json`(`Type: 1`)과 100% 하위 호환되면서도 Rigel/SRBMiner 양쪽 모두를 유연하게 지원할 수 있게 됨.
+
+4. 미해결 이슈 (Issues)
+- `quantus-asia.unmineable.com:443` 풀 난이도가 `18.25G`로 높은 편이므로, `43.1 MH/s` 기준 기대 Share 제출 간격은 이론상 약 7분(`~423초`)임. 110초 단기 검증에서는 `Accepted`가 아직 도래하지 않았으므로(로그·해시·온도·연결 모두 정상, 오류 0건), 실사용 첫 Idle 세션에서 10~30분 후 첫 `Accepted`와 unMineable 워커 등록 여부를 최종 확인하면 좋음.
+- 원격 노트북(`RR-VIVOBOOKX150`)은 현재 CPU(`XMRig`)만 사용 중(`Enabled: false`)이므로 GPU 폐지 영향은 없으나, 추후 앱 최신본(`EncryptionMinerControl.exe`) 동기화 시 1회 복사 권장.
+
+5. 다음 단계 (Next Step)
+- 운영 폴더의 `EncryptionMinerControl.exe`를 실행해 트레이/대시보드에서 `SRBMiner (GPU)` 표시 및 실제 장시간(30분+) `Quantus` 채굴 시 unMineable 온라인 워커 집계를 확인함.
