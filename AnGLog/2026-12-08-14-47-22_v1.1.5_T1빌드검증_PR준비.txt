@@ -1,0 +1,35 @@
+[작업 일시]
+2026-12-08 14:45 ~ 14:48 (KST)
+
+1. 작업 요약 (Summary)
+- 시간: 2026-12-08 14:45 ~ 14:48 (KST)
+- 목표: `Win_Coin_DigSetter` `v1.1.5` 인계 작업 — `fix/single-instance-and-elevation` 브랜치 생성, T1 릴리스 빌드·바이너리 검증, 지정 커밋 및 PR용 원격 브랜치 푸시, T2~T7 Windows 실기 시험 인계
+- 결과: T1 PASS / 브랜치 커밋 및 PR 준비 완료 (T2~T7은 UAC `requireAdministrator` 및 재부팅 필요로 사용자 실기 확인 대기 중)
+- Branch: `fix/single-instance-and-elevation`
+- Commit ID: 67a0ae50e64e8f4a9e3c88f6f1b8db73543d07d1 ("Add global single-instance mutex and require admin elevation (v1.1.5)")
+
+2. 변경 내역 (Changes)
+- 인계받은 3개 파일 무수정 그대로 `fix/single-instance-and-elevation` 브랜치에 커밋함:
+  - `App.xaml.cs`: `Global\EncryptionMinerControl_SingleInstance` 전역 Mutex (3000ms 대기, `AbandonedMutexException`·`UnauthorizedAccessException` 처리, `OnExit` 해제)
+  - `app.manifest`: `requestedExecutionLevel`을 `requireAdministrator`로 통일
+  - `EncryptionMinerControl.csproj`: `Version` `1.1.5` (`AssemblyVersion`/`FileVersion` `1.1.5.0`)
+- T1 검증 및 실기 시험용 단일 파일 퍼블리시(`bin\Publish_v1.1.5\EncryptionMinerControl.exe`):
+  - `dotnet build -c Release`: 경고 0개, 오류 0개 통과.
+  - `dotnet publish` 산출물: `173,618,610 bytes`, `FileVersion 1.1.5.0` / `ProductVersion 1.1.5`, SHA-256 `4D7A43E0839E65DD13D18DE700B5DB32ABED65489BA92AAB3C60A0647564C39F`, 매니페스트 내 `requireAdministrator` 임베드 확인.
+
+3. 결정 근거 (Rationale)
+- 인계 지침에 따라 Mutex 이름(`Global\EncryptionMinerControl_SingleInstance`), 대기 시간(`3000 ms`), manifest 권한 수준(`requireAdministrator`)을 일절 변경하지 않았음.
+- `main` 직접 push 금지 및 PR 절차 준수를 위해 `fix/single-instance-and-elevation` 브랜치로만 푸시함.
+- 에이전트 쉘이 일반 사용자 권한(`SHELL_IS_ADMIN=False`)이므로 `requireAdministrator` UAC 프롬프트가 뜨는 실행 파일을 우회 실행할 수 없어, T2~T7은 사용자 실기 승인 후 확인하도록 분리함.
+
+4. 미해결 이슈 / 대기 항목 (Issues / Pending Manual Tests)
+- T2 (UAC 표시 및 Settings `v1.1.5` 확인): 실기 대기 중.
+- T3 (중복 실행 3초 후 안내창 및 프로세스 1개 유지): 실기 대기 중.
+- T4 (`Restart as Admin` 버튼 핸드오버): `requireAdministrator` 빌드 특성상 항상 관리자 실행이므로 버튼 미표시로 생략(또는 asInvoker 비교 시 확인).
+- T5 (작업 관리자 강제 종료 후 즉시 재실행 및 `CleanupZombieMiners`): 실기 대기 중.
+- T6 (작업 스케줄러 `EncryptionMinerControl_AutoStart` 로그온 UAC 없이 기동 + 수동 더블클릭 차단): 실기 대기 중 (스케줄러 작업 등록 상태 `Ready`는 확인됨).
+- T7 (`v1.1.5` 태그 릴리즈 후 `v1.1.4` → `v1.1.5` 자동 업데이트 재기동 및 UAC 미표시 확인): PR 머지 및 `v1.1.5` 태그 푸시 후 실기 진행 예정.
+- 참고: 로컬 폴더의 `ClaudeLog/` (untracked)는 인계 범위 외이므로 커밋에서 제외함.
+
+5. 다음 단계 (Next Step)
+- 사용자가 `bin\Publish_v1.1.5\EncryptionMinerControl.exe`로 T2~T6 Windows 실기 시험을 수행한 뒤 결과를 확인하고, 이상 없으면 GitHub에서 `fix/single-instance-and-elevation` PR 머지 → `v1.1.5` 태그 푸시 → T7(`v1.1.4` → `v1.1.5` 자동 업데이트 재기동) 검증을 진행함.
