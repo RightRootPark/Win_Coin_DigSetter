@@ -1,0 +1,39 @@
+[작업 일시]
+2026-12-08 10:14 ~ 10:19 (KST)
+
+1. 작업 요약 (Summary)
+- 시간: 2026-12-08 10:14 ~ 10:19 (KST)
+- 목표: GitHub Releases 기반 오류 감지 자동 확인·수동 업데이트 기능 구현 및 GitHub Actions 자동 릴리즈(`v1.1.0`) 구축
+- 결과: 성공 (빌드 경고 0개·오류 0개, 운영 `.exe` v1.1.0 배포·SHA-256 일치·스모크 `1,056ms` 통과)
+- Commit ID: ef991ff021bb0939145abcf6079f9b0d10cd891e (코드·UI·워크플로우·문서)
+
+2. 변경 내역 (Changes)
+- `EncryptionMinerControl.csproj` (+4 / -0)
+  - `<Version>1.1.0</Version>`, `<AssemblyVersion>1.1.0.0</AssemblyVersion>`, `<FileVersion>1.1.0.0</FileVersion>`, `<IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>` 추가.
+- `Models/MinerConfig.cs` (+1 / -0)
+  - `AppConfig.IsAutoApplyUpdateOnError` 설정 항목 추가(기본 `false`).
+- `Services/UpdateService.cs` (신규, 275줄)
+  - GitHub Releases `latest` API 조회, `v*` 태그 버전 파싱 및 `Assembly.GetEntryAssembly()` 버전 비교.
+  - `.exe` 단일 파일 우선(`.zip` 하위 호환 포함) 다운로드, `SHA256SUMS.txt` 무결성 검증, `PE('MZ')` 헤더 검증.
+  - `Environment.ProcessPath` 기반 `EncryptionMinerControl.exe.new` 스테이징 후 외부 `.cmd` 스크립트(`tasklist` PID 종료 대기 → `.bak` 백업 + 실패 시 롤백 → 교체·재실행 → 자기 삭제) 구현.
+- `ViewModels/MainViewModel.cs` (+230 / -1)
+  - `XmrigMiner.AlertRaised` / `RigelMiner.AlertRaised` 구독 → 오류(`Pool Error`/`No Share`/`Crashed`) 발생 시에만 30분 쿨다운으로 백그라운드 GitHub 확인.
+  - 기본은 트레이/UI 알림만 표시하고, `IsAutoApplyUpdateOnError == true`일 때만 무인 다운로드·적용·재실행.
+  - Settings 탭용 `CHECK UPDATE` / `UPDATE NOW` 커맨드, 진행률 표시, `LoadConfig`/`SaveConfig` 저장 연동.
+- `Views/MainWindow.xaml` (+33 / -0), `Views/MainWindow.xaml.cs` (+1 / -0)
+  - Settings 탭 `General Settings` 내 `Software Update (v1.1.0)` 블록, 상태 표시, 체크박스, `CHECK UPDATE`/`UPDATE NOW` 버튼 및 `AppAlertRaised` 트레이 풍선 알림 연결.
+- `.github/workflows/release.yml` (신규), `Docs/task.md` (+4 / -0)
+  - `v*`/`V*` 태그 푸시 시 `Self-Contained` 단일 `EncryptionMinerControl.exe` + `SHA256SUMS.txt` 자동 릴리즈 생성 워크플로우 추가.
+- 운영 배포(`C:\DTshare\Utility\EncryptionMinerControl_Release260202\EncryptionMinerControl.exe`)
+  - 기존 파일 `.bak_20261208_2` 백업 후 v1.1.0 교체 (`173,581,746 bytes`, SHA-256 `72153AE9BE36C1BB532D43C6483D4BD11C605B4985D543185CE4E491CB3C6B53`).
+
+3. 결정 근거 (Rationale)
+- 외부 NuGet 의존성(`Velopack`, `AutoUpdater.NET`)을 추가하지 않고 `HttpClient` + `SHA256` + 임시 `.cmd`만으로 구현해 포터블 단일 `.exe` 구조와 기존 `settings.json`/`Miners/` 보존을 보장함.
+- 단일 파일 배포에서 `Assembly.Location`이 빈 문자열을 반환하므로 `Environment.ProcessPath`를 사용함.
+- 평시 불필요한 네트워크/API 호출을 줄이기 위해 정상 가동 중에는 자동 조회를 하지 않고, 채굴기 오류 이벤트(`AlertRaised`) 시에만 30분 쿨다운으로 GitHub 최신 릴리즈를 확인하도록 설계함.
+
+4. 미해결 이슈 (Issues)
+- `v1.1.0` 릴리즈가 GitHub Actions로 생성되는 중이므로, 실제 클라이언트에서 `CHECK UPDATE` 시 "최신 버전입니다(v1.1.0)"로 응답하는지 Actions 완료 후 1회 확인 권장함.
+
+5. 다음 단계 (Next Step)
+- GitHub Actions 릴리즈(`v1.1.0`) 완료 여부를 확인하고, 원격 PC(`RR-VIVOBOOKX150`)에도 추후 v1.1.0 `.exe`를 1회 배포해 두면 이후부터는 원격 PC도 Settings 버튼 또는 오류 감지 자동 업데이트를 받을 수 있음.
