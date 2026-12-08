@@ -1,0 +1,37 @@
+================================================================================
+[작업 로그] v1.1.6 Windows 실기 통합 검증(檢證) 완료
+================================================================================
+
+1. 작업 요약
+- 작업 일시: 2026-12-08 15:58:27
+- 목표:
+  1) v1.1.6 (F4 SHA-256 필수화 / F5 워커명 MachineId / F6 GitHub API 차단 유지·복원) Windows 실기 검증 완료
+  2) 원본 app.manifest(requireAdministrator)는 수정하지 않고 일반 권한 통합 테스트 하네스로 자동 검증 수행
+- 결과: 성공 (실제 바이너리 실기 + 일반 권한 통합 하네스 15/15 PASS)
+- Commit ID (기준 커밋): ab16475 (브랜치 feat/sha-ratelimit-machineid)
+
+2. 변경 내역
+- 원본 저장소 소스 및 app.manifest 무수정 (git diff 0)
+- 실제 v1.1.6 EXE 실기 확인 (사용자 실행 + settings.json 교차 확인):
+  - W2: bin\Publish_v1.1.6\settings.json에서 .DT-I514400RR_CPU/_GPU -> .DT-I514400RR_318bd8_CPU/_GPU 자동 이전·저장 확인
+  - W10e: GitHubApiBlockedUntilUtc 누락 구버전 settings.json 정상 로드 및 null 직렬화 확인
+- 스크래치 일반 권한 통합 테스트 하네스(scratch\v116_verify) 자동 검증 결과 (15/15 PASS):
+  - Pre-MachineId: 318bd8 (DT-I514400RR) 확인
+  - T-W2a / T-W2b: 구버전 워커명 자동 이전 + #ref-code 추천코드 유지 + 디스크 저장 확인
+  - T-W3: 재실행 일관성(318bd8 동일) 확인
+  - T-W4: 수동 워커명(myrig / myrig_gpu) 보존 확인
+  - T-W10a / T-W10b / T-W10c: 미래 차단 시각 복원, 오류 시 "GitHub API rate limited - auto-check paused until HH:mm (Pool Error)" 표시, SaveConfig 후 차단 시각 유지 확인
+  - T-W10d: 과거 차단 시각 무시 확인
+  - T-W10e-1 / 2 / 3: 필드 부재 호환, 2시간+300초 클램핑, PersistApiBlockToConfig 부분 갱신(다른 필드 무변경) 확인
+  - T-F4: ExpectedSha256 누락 시 다운로드 전 중단 예외 확인
+
+3. 결정 근거 (Rationale)
+- v1.1.5 인계 규칙상 app.manifest의 requireAdministrator는 유지해야 하므로, 원본을 건드리지 않고 스크래치 폴더에 EncryptionMinerControl.csproj를 참조하는 일반 권한 테스트 하네스를 두어 UAC 없이 실제 ViewModel/Service 동작을 자동 검증함.
+
+4. 미해결 이슈 (Issues)
+- 실환경 다중 PC 비교(W5), UI 버튼 직접 클릭(W6), 쉐어 접수 후 unMineable 대시보드 신규 워커명 표시(W7), v1.1.5 -> v1.1.6 릴리즈 자동 업데이트(W8)는 v1.1.6 PR 머지 및 태그 릴리즈 후 실기 확인 대상.
+
+5. 다음 단계 (Next Step)
+- feat/sha-ratelimit-machineid PR 생성 및 머지 (https://github.com/RightRootPark/Win_Coin_DigSetter/pull/new/feat/sha-ratelimit-machineid)
+- main 동기화 -> v1.1.6 태그 푸시 -> Actions 릴리즈 확인 -> 운영 폴더 v1.1.5에서 W8(자동 업데이트 + UAC 없이 재기동) 및 W7 확인
+================================================================================
