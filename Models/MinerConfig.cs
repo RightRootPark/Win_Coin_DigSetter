@@ -89,4 +89,5 @@ public class AppConfig
     public bool IsStartInStealthEnabled { get; set; }
     public int KeepAwakeInterval { get; set; } = 300; // Default 5 minutes
     public int IdleMiningStartDelay { get; set; } = 60; // Default 60 seconds
+    public bool IsAutoApplyUpdateOnError { get; set; } = false;
 }

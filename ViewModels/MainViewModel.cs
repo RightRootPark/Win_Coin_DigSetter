@@ -133,6 +133,52 @@ public class MainViewModel : INotifyPropertyChanged
 
     public ICommand RefreshUnmineableCommand { get; }
 
+    // GitHub Releases Update State / GitHub 릴리즈 업데이트 상태 (오류 감지 자동 확인 + 수동 업데이트)
+    public string CurrentVersionText => $"v{UpdateService.GetCurrentVersion().ToString(3)}";
+
+    private bool _isAutoApplyUpdateOnError;
+    public bool IsAutoApplyUpdateOnError
+    {
+        get => _isAutoApplyUpdateOnError;
+        set { if (_isAutoApplyUpdateOnError != value) { _isAutoApplyUpdateOnError = value; OnPropertyChanged(); } }
+    }
+
+    private string _updateStatusText = "Ready (auto-checks only when a miner error occurs)";
+    public string UpdateStatusText
+    {
+        get => _updateStatusText;
+        private set { _updateStatusText = value; OnPropertyChanged(); }
+    }
+
+    private UpdateInfo? _pendingUpdate;
+    public bool HasAvailableUpdate => _pendingUpdate?.IsUpdateAvailable == true;
+
+    private bool _isUpdateBusy;
+    public bool IsUpdateBusy
+    {
+        get => _isUpdateBusy;
+        private set
+        {
+            if (_isUpdateBusy != value)
+            {
+                _isUpdateBusy = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(CanCheckUpdate));
+                OnPropertyChanged(nameof(CanApplyUpdate));
+                CommandManager.InvalidateRequerySuggested();
+            }
+        }
+    }
+
+    public bool CanCheckUpdate => !IsUpdateBusy;
+    public bool CanApplyUpdate => !IsUpdateBusy && HasAvailableUpdate;
+
+    private DateTime? _lastAutoUpdateCheckUtc;
+    public event Action<string, string>? AppAlertRaised;
+
+    public ICommand CheckUpdateCommand { get; }
+    public ICommand ApplyUpdateCommand { get; }
+
     // Configurable Idle Delay
     private int _idleMiningStartDelay = 60;
     public int IdleMiningStartDelay
@@ -229,6 +275,8 @@ public class MainViewModel : INotifyPropertyChanged
         EnterStealthModeCommand = new RelayCommand(_ => IsStealthMode = true);
         RestartAsAdminCommand = new RelayCommand(_ => RestartAsAdmin());
         RefreshUnmineableCommand = new RelayCommand(_ => _ = RefreshUnmineableStatsAsync());
+        CheckUpdateCommand = new RelayCommand(_ => _ = CheckForUpdateManualAsync(), _ => CanCheckUpdate);
+        ApplyUpdateCommand = new RelayCommand(_ => _ = ApplyPendingUpdateAsync(silent: false), _ => CanApplyUpdate);
         
         var config = LoadConfig();
 
@@ -279,6 +327,8 @@ public class MainViewModel : INotifyPropertyChanged
         {
             if (e.PropertyName is nameof(MinerViewModel.Status) or nameof(MinerViewModel.HealthStatus)) UpdateStealthStatus();
         };
+        XmrigMiner.AlertRaised += OnMinerAlertRaised;
+        RigelMiner.AlertRaised += OnMinerAlertRaised;
         
         UpdateStealthStatus(); // Initial state
 
@@ -334,6 +384,183 @@ public class MainViewModel : INotifyPropertyChanged
         {
             _isRefreshingUnmineable = false;
         }
+    }
+
+    private void OnMinerAlertRaised(string title, string message)
+    {
+        _ = CheckForUpdateOnErrorAsync(title);
+    }
+
+    // Trigger update check only when miner errors happen / 마이너 오류 발생 시에만 백그라운드 업데이트 확인 (30분 쿨다운)
+    private async Task CheckForUpdateOnErrorAsync(string errorTitle)
+    {
+        if (IsUpdateBusy) return;
+        if (_lastAutoUpdateCheckUtc != null &&
+            (DateTime.UtcNow - _lastAutoUpdateCheckUtc.Value) < TimeSpan.FromMinutes(30))
+        {
+            return;
+        }
+
+        _lastAutoUpdateCheckUtc = DateTime.UtcNow;
+        IsUpdateBusy = true;
+        UpdateStatusText = $"Error detected ({errorTitle}) - checking GitHub Releases...";
+        bool shouldAutoApply = false;
+
+        try
+        {
+            var info = await UpdateService.CheckForUpdateAsync();
+            if (info == null)
+            {
+                UpdateStatusText = $"Error ({errorTitle}) - no compatible release asset found";
+                return;
+            }
+
+            if (info.IsUpdateAvailable)
+            {
+                SetPendingUpdate(info);
+                UpdateStatusText = $"New release {info.TagName} available (triggered by {errorTitle})";
+                AppAlertRaised?.Invoke("Update Available", $"오류({errorTitle}) 감지 후 새 버전({info.TagName})이 발견됨. Settings에서 업데이트 가능.");
+                shouldAutoApply = IsAutoApplyUpdateOnError;
+            }
+            else
+            {
+                UpdateStatusText = $"Checked after {errorTitle}: already up to date ({CurrentVersionText})";
+            }
+        }
+        catch (Exception ex)
+        {
+            UpdateStatusText = $"Auto-check failed ({errorTitle}): {ex.Message}";
+        }
+        finally
+        {
+            IsUpdateBusy = false;
+        }
+
+        if (shouldAutoApply)
+        {
+            await ApplyPendingUpdateAsync(silent: true);
+        }
+    }
+
+    private async Task CheckForUpdateManualAsync()
+    {
+        if (IsUpdateBusy) return;
+        IsUpdateBusy = true;
+        UpdateStatusText = "Checking GitHub Releases...";
+        bool shouldApplyNow = false;
+
+        try
+        {
+            var info = await UpdateService.CheckForUpdateAsync();
+            if (info == null)
+            {
+                UpdateStatusText = "No compatible release asset found on GitHub.";
+                System.Windows.MessageBox.Show(
+                    "GitHub Releases에서 호환되는 업데이트 파일을 찾지 못함.",
+                    "Software Update",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+                return;
+            }
+
+            if (!info.IsUpdateAvailable)
+            {
+                SetPendingUpdate(null);
+                UpdateStatusText = $"Up to date ({CurrentVersionText})";
+                System.Windows.MessageBox.Show(
+                    $"현재 최신 버전({CurrentVersionText})을 사용 중임.\nGitHub 최신 릴리즈: {info.TagName}",
+                    "Software Update",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+                return;
+            }
+
+            SetPendingUpdate(info);
+            double sizeMb = info.AssetSize / (1024.0 * 1024.0);
+            UpdateStatusText = $"New release {info.TagName} available ({sizeMb:F1} MB)";
+
+            var result = System.Windows.MessageBox.Show(
+                $"새 버전이 확인됨!\n\n" +
+                $"현재 버전: {CurrentVersionText}\n" +
+                $"최신 버전: {info.TagName}\n" +
+                $"파일: {info.AssetName} ({sizeMb:F1} MB)\n\n" +
+                $"지금 다운로드해 업데이트를 적용하고 프로그램을 재시작할까요?\n" +
+                $"(settings.json 및 Miners 폴더는 유지됨)",
+                "Update Available",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+
+            shouldApplyNow = result == MessageBoxResult.Yes;
+        }
+        catch (Exception ex)
+        {
+            UpdateStatusText = $"Update check failed: {ex.Message}";
+            System.Windows.MessageBox.Show(
+                $"업데이트 확인 실패: {ex.Message}",
+                "Software Update",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+        finally
+        {
+            IsUpdateBusy = false;
+        }
+
+        if (shouldApplyNow)
+        {
+            await ApplyPendingUpdateAsync(silent: false);
+        }
+    }
+
+    private async Task ApplyPendingUpdateAsync(bool silent)
+    {
+        var target = _pendingUpdate;
+        if (IsUpdateBusy || target == null || !target.IsUpdateAvailable) return;
+
+        IsUpdateBusy = true;
+        try
+        {
+            var progress = new Progress<double>(pct =>
+            {
+                UpdateStatusText = $"Downloading {target.TagName}... {pct:F0}%";
+            });
+
+            var (currentExePath, stagedExePath) = await UpdateService.DownloadAndStageUpdateAsync(target, progress);
+            UpdateStatusText = $"Applying {target.TagName} and restarting...";
+
+            // Stop running miners before replacing executable / 교체 전 실행 중 마이너 안전 종료
+            Cleanup();
+            UpdateService.LaunchSelfReplaceScript(currentExePath, stagedExePath, Environment.ProcessId);
+            System.Windows.Application.Current.Shutdown();
+        }
+        catch (Exception ex)
+        {
+            UpdateStatusText = $"Update failed: {ex.Message}";
+            if (silent)
+            {
+                AppAlertRaised?.Invoke("Update Failed", $"자동 업데이트 실패: {ex.Message}");
+            }
+            else
+            {
+                System.Windows.MessageBox.Show(
+                    $"업데이트 적용 실패: {ex.Message}",
+                    "Software Update",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
+        }
+        finally
+        {
+            IsUpdateBusy = false;
+        }
+    }
+
+    private void SetPendingUpdate(UpdateInfo? info)
+    {
+        _pendingUpdate = info;
+        OnPropertyChanged(nameof(HasAvailableUpdate));
+        OnPropertyChanged(nameof(CanApplyUpdate));
+        CommandManager.InvalidateRequerySuggested();
     }
 
     private async Task LoadStartupTaskStatusAsync()
@@ -920,6 +1147,7 @@ public class MainViewModel : INotifyPropertyChanged
                     {
                         IsStealthMode = true;
                     }
+                    IsAutoApplyUpdateOnError = config.IsAutoApplyUpdateOnError;
 
                     return config;
                 }
@@ -944,7 +1172,8 @@ public class MainViewModel : INotifyPropertyChanged
             KeepAwakeInterval = KeepAwakeInterval,
             IsStartInTrayEnabled = IsStartInTrayEnabled,
             IsStartInStealthEnabled = IsStartInStealthEnabled,
-            IdleMiningStartDelay = IdleMiningStartDelay
+            IdleMiningStartDelay = IdleMiningStartDelay,
+            IsAutoApplyUpdateOnError = IsAutoApplyUpdateOnError
         };
 
         try

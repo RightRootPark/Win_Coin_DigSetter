@@ -76,6 +76,7 @@ public partial class MainWindow : Window
         {
             vm.XmrigMiner.AlertRaised += ShowMinerAlert;
             vm.RigelMiner.AlertRaised += ShowMinerAlert;
+            vm.AppAlertRaised += ShowMinerAlert;
 
             // Safety Check: If icon failed to initialize properly (null icon handle), don't hide window
             if (vm.IsStartInTrayEnabled && _notifyIcon?.Icon != null)

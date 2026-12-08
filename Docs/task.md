@@ -119,3 +119,7 @@
     - [x] GTX 1060 3GB 실측 시험: PearlPoW(`pearlhash`, E1008 실패) 대비 Quantus(`quantus`, ~43 MH/s, VRAM 1.35 GB) 선정
     - [x] `MinerConfig.cs`, `MinerViewModel.cs`, `MainViewModel.cs`, `MainWindow.xaml`, `download_miners.ps1` SRBMiner-MULTI 동적 지원 및 16종 CLI 옵션 UI 통합
     - [x] 운영 `settings.json` 전환 및 90초+ 실전 `Quantus` 채굴 검증
+- [x] 기능 추가: GitHub Releases 기반 오류 감지 자동 확인 및 수동 업데이트 (2026-12-08) <!-- id: 34 -->
+    - [x] `UpdateService.cs` 구현 (GitHub Releases API 조회, `SHA256SUMS.txt` 무결성 검증, `.exe.new` 스테이징, 자가 교체 `.cmd` 실행)
+    - [x] `MainViewModel.cs` 마이너 오류(`Pool Error`/`No Share`/`Crashed`) 시 30분 쿨다운 자동 감지 및 옵션 체크 시 무인 적용, Settings 수동 `CHECK UPDATE`/`UPDATE NOW` 연동
+    - [x] `.github/workflows/release.yml` 태그 기반 자동 빌드·릴리즈 워크플로우 추가 및 `v1.1.0` 릴리즈 준비
