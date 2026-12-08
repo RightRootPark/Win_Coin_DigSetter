@@ -1,12 +1,17 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
 namespace EncryptionMinerControl.Services;
 
 public class ProcessManager
 {
+    private static readonly Regex AnsiEscapeRegex = new(@"\x1B\[[0-9;?]*[ -/]*[@-~]", RegexOptions.Compiled);
+    private static string CleanOutputLine(string text) => AnsiEscapeRegex.Replace(text, string.Empty);
+
     private Process? _process;
     private readonly Action<string> _logCallback;
     private bool _isManualStop;
@@ -40,14 +45,16 @@ public class ProcessManager
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
                 CreateNoWindow = true,
                 WorkingDirectory = Path.GetDirectoryName(executablePath) ?? string.Empty
             };
 
             _process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
             
-            _process.OutputDataReceived += (s, e) => { if (e.Data != null) _logCallback?.Invoke(e.Data); };
-            _process.ErrorDataReceived += (s, e) => { if (e.Data != null) _logCallback?.Invoke($"[Error] {e.Data}"); };
+            _process.OutputDataReceived += (s, e) => { if (e.Data != null) _logCallback?.Invoke(CleanOutputLine(e.Data)); };
+            _process.ErrorDataReceived += (s, e) => { if (e.Data != null) _logCallback?.Invoke($"[Error] {CleanOutputLine(e.Data)}"); };
             _process.Exited += OnProcessExited;
 
             _process.Start();

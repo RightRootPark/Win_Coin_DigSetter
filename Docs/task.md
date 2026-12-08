@@ -126,3 +126,7 @@
 - [x] 오류 감지 보완: SRBMiner 60초 주기 로그 체크 및 v1.1.1 릴리즈 (2026-12-08) <!-- id: 35 -->
     - [x] `MinerViewModel.cs` `InspectLogLine()`에 `"couldn't connect"` 패턴 추가
     - [x] stdout 파이프 버퍼링 지연을 보완하는 60초 주기 `--log-file` 증분 헬스 체크 추가 (`v1.1.1` 자동 릴리즈)
+- [x] 기능 개선(v1.1.2): 로그 깨짐 수정, 폐지 알고리즘 자동 전환, 앱 내 SRBMiner 다운로드 (2026-12-08) <!-- id: 36 -->
+    - [x] `ProcessManager.cs` UTF-8 인코딩 지정 및 ANSI 이스케이프 코드(`\x1B[...]`) 제거로 한글·온도 기호 깨짐 해결
+    - [x] `UpdateService.cs` 공식 GitHub에서 `SRBMiner-MULTI` 다운로드·설치(Defender 차단 안내 포함) 추가
+    - [x] `MainViewModel.cs`·`MainWindow.xaml` 폐지된 알고리즘(`nexapow` 등) 시작 시 자동 전환 및 `DOWNLOAD SRBMINER` 버튼 추가

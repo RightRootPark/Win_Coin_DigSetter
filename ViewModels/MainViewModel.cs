@@ -178,6 +178,7 @@ public class MainViewModel : INotifyPropertyChanged
 
     public ICommand CheckUpdateCommand { get; }
     public ICommand ApplyUpdateCommand { get; }
+    public ICommand DownloadSrbMinerCommand { get; }
 
     // Configurable Idle Delay
     private int _idleMiningStartDelay = 60;
@@ -277,6 +278,7 @@ public class MainViewModel : INotifyPropertyChanged
         RefreshUnmineableCommand = new RelayCommand(_ => _ = RefreshUnmineableStatsAsync());
         CheckUpdateCommand = new RelayCommand(_ => _ = CheckForUpdateManualAsync(), _ => CanCheckUpdate);
         ApplyUpdateCommand = new RelayCommand(_ => _ = ApplyPendingUpdateAsync(silent: false), _ => CanApplyUpdate);
+        DownloadSrbMinerCommand = new RelayCommand(_ => _ = DownloadSrbMinerAsync(), _ => CanCheckUpdate);
         
         var config = LoadConfig();
 
@@ -302,6 +304,7 @@ public class MainViewModel : INotifyPropertyChanged
         {
             RigelMiner.Config.WalletAddress = NormalizeWalletWorker(RigelMiner.Config.WalletAddress, $".{Environment.MachineName}_GPU");
         }
+        MigrateDeprecatedGpuConfigOnStartup();
 
         // Idle Timer (1Hz)
         _idleTimer = new System.Windows.Threading.DispatcherTimer();
@@ -561,6 +564,109 @@ public class MainViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(HasAvailableUpdate));
         OnPropertyChanged(nameof(CanApplyUpdate));
         CommandManager.InvalidateRequerySuggested();
+    }
+
+    private static readonly string[] DeprecatedGpuAlgorithms =
+        ["nexapow", "xelishash", "xelishashv2", "xelishashv3", "karlsenhash", "karlsenhashv2"];
+
+    private static bool IsDeprecatedGpuConfig(MinerConfig config)
+    {
+        string algo = (config.Algorithm ?? string.Empty).Trim();
+        string pool = (config.PoolUrl ?? string.Empty).Trim();
+        return DeprecatedGpuAlgorithms.Any(d =>
+            algo.Equals(d, StringComparison.OrdinalIgnoreCase) ||
+            pool.Contains(d, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void ApplySrbMinerQuantusConfig(string srbExePath)
+    {
+        RigelMiner.Config.ExecutablePath = srbExePath;
+        RigelMiner.Config.Algorithm = "quantus";
+        RigelMiner.Config.PoolUrl = "stratum+ssl://quantus-asia.unmineable.com:443";
+        RigelMiner.Config.ExtraArguments = "--disable-cpu --gpu-off-temperature 90 --hashrate-report-interval 600 --log-file \"srbminer_quantus_log.txt\" --log-file-mode 1";
+    }
+
+    // Migrate deprecated GPU algorithms (e.g. nexapow) automatically when SRBMiner-MULTI.exe is present
+    // 폐지된 GPU 알고리즘이 설정된 경우 SRBMiner-MULTI.exe 존재 시 자동 전환, 미존재 시 설치 안내
+    private void MigrateDeprecatedGpuConfigOnStartup()
+    {
+        if (!IsDeprecatedGpuConfig(RigelMiner.Config)) return;
+
+        string preferred = ResolvePreferredGpuMinerPath();
+        if (preferred.Contains("SRBMiner", StringComparison.OrdinalIgnoreCase) && File.Exists(preferred))
+        {
+            ApplySrbMinerQuantusConfig(preferred);
+            SaveConfig(showNotification: false);
+            UpdateStatusText = "Auto-migrated deprecated GPU config -> SRBMiner (quantus)";
+        }
+        else
+        {
+            UpdateStatusText = "Deprecated GPU algorithm detected. Click 'DOWNLOAD SRBMINER' in Settings to migrate to Quantus.";
+        }
+    }
+
+    private async Task DownloadSrbMinerAsync()
+    {
+        if (IsUpdateBusy) return;
+
+        bool wasRunning = RigelMiner.Status == "Running";
+        if (wasRunning)
+        {
+            RigelMiner.StopCommand.Execute(null);
+            await Task.Delay(400);
+        }
+
+        IsUpdateBusy = true;
+        UpdateStatusText = "Checking SRBMiner-MULTI latest release on GitHub...";
+        try
+        {
+            string minersDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Miners");
+            var progress = new Progress<double>(pct =>
+            {
+                UpdateStatusText = $"Downloading SRBMiner-MULTI... {pct:F0}%";
+            });
+
+            var (exePath, tagName) = await UpdateService.DownloadAndInstallSrbMinerAsync(minersDir, progress);
+            ApplySrbMinerQuantusConfig(exePath);
+            RigelMiner.Config.Enabled = true;
+            SaveConfig(showNotification: false);
+
+            UpdateStatusText = $"SRBMiner-MULTI {tagName} installed & configured (quantus)";
+
+            if (wasRunning)
+            {
+                var res = System.Windows.MessageBox.Show(
+                    $"SRBMiner-MULTI ({tagName}) 설치 및 Quantus 설정 전환이 완료됨!\n\n지금 GPU 채굴을 다시 시작할까요?",
+                    "SRBMiner Installed",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+                if (res == MessageBoxResult.Yes && RigelMiner.StartCommand.CanExecute(null))
+                {
+                    RigelMiner.StartCommand.Execute(null);
+                }
+            }
+            else
+            {
+                System.Windows.MessageBox.Show(
+                    $"SRBMiner-MULTI ({tagName}) 설치 및 Quantus 설정 전환이 완료됨!\n\n경로: {exePath}",
+                    "SRBMiner Installed",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
+        }
+        catch (Exception ex)
+        {
+            UpdateStatusText = $"SRBMiner download failed: {ex.Message}";
+            System.Windows.MessageBox.Show(
+                $"SRBMiner 다운로드 실패:\n{ex.Message}",
+                "Download SRBMiner",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+        finally
+        {
+            IsUpdateBusy = false;
+        }
     }
 
     private async Task LoadStartupTaskStatusAsync()
@@ -870,7 +976,7 @@ public class MainViewModel : INotifyPropertyChanged
 
                 string lutDesc = lutArg == null ? "big-lut" : $"small-lut {lutArg}";
                 string gpuLines = string.Join("\n  ", usableGpus.Select(g => $"GPU#{g.Index}: {g.Name} ({g.VramMiB} MiB)"));
-                gpuSummary = $"Enabled ({usableGpus.Count}/{gpus.Count} usable, {lutDesc})\n  {gpuLines}";
+                gpuSummary = $"Enabled ({usableGpus.Count}/{gpus.Count} usable, {lutDesc})\n  {gpuLines}\n  (※ SRBMiner-MULTI.exe 미설치: Settings의 'DOWNLOAD SRBMINER' 버튼으로 설치 후 Quantus 전환 권장)";
             }
 
             SaveConfig(showNotification: false);

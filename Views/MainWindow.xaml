@@ -457,10 +457,25 @@
                         <!-- Rigel Settings -->
                         <materialDesign:Card Padding="20" Margin="0,0,0,20">
                              <StackPanel>
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,15">
-                                    <materialDesign:PackIcon Kind="Gpu" Width="24" Height="24" VerticalAlignment="Center"/>
-                                    <TextBlock Text="{Binding RigelMiner.Config.Name, StringFormat={}{0} Settings}" Style="{StaticResource MaterialDesignHeadline6TextBlock}" Margin="10,0,0,0"/>
-                                </StackPanel>
+                                <Grid Margin="0,0,0,15">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Orientation="Horizontal" Grid.Column="0">
+                                        <materialDesign:PackIcon Kind="Gpu" Width="24" Height="24" VerticalAlignment="Center"/>
+                                        <TextBlock Text="{Binding RigelMiner.Config.Name, StringFormat={}{0} Settings}" Style="{StaticResource MaterialDesignHeadline6TextBlock}" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                    <Button Content="DOWNLOAD SRBMINER"
+                                            Grid.Column="1"
+                                            Command="{Binding DownloadSrbMinerCommand}"
+                                            IsEnabled="{Binding CanCheckUpdate}"
+                                            Style="{StaticResource MaterialDesignOutlinedButton}"
+                                            Height="28"
+                                            Padding="10,0"
+                                            FontSize="11"
+                                            ToolTip="공식 GitHub에서 SRBMiner-MULTI 최신 버전을 다운로드하고 Quantus 설정으로 전환"/>
+                                </Grid>
 
                                 <CheckBox Content="{Binding RigelMiner.Config.Name, StringFormat=Enable {0}}" IsChecked="{Binding RigelMiner.Config.Enabled}" Margin="0,0,0,10"/>
 
