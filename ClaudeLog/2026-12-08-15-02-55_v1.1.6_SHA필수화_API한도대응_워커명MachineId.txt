@@ -1,0 +1,97 @@
+﻿작업 시간: 2026-12-08-15-02-55 (KST)
+작업자: Claude (요청: 박정근)
+대상 버전: v1.1.6 (v1.1.5는 PR 머지/T7 대기 중이라 분리)
+작업 위치: 브랜치 fix/single-instance-and-elevation 위 미커밋 상태 (새 브랜치로 분리 권장)
+
+[작업 목표]
+ F4. 자동 업데이트 SHA-256 검증 필수화
+ F5. 워커명 "{PC명}_CPU/GPU" -> "{PC명}_{MachineId}_CPU/GPU" (복제 PC 구분)
+ F6. GitHub API 요청 한도(403/429) 초과 시 다수 PC 재요청 폭주 방지
+
+[결과 요약]
+F4 (Services/UpdateService.cs)
+ - ExpectedSha256 누락 시 같은 릴리즈의 SHA256SUMS.txt 1회 재조회 (BuildSiblingAssetUrl)
+ - 그래도 없으면 다운로드 전에 업데이트 중단 (기존: 검증 생략하고 설치)
+ - 해시 비교는 항상 수행
+F6 (Services/UpdateService.cs, ViewModels/MainViewModel.cs)
+ - GitHubRateLimitException 추가, 모든 API 호출을 GetGitHubApiAsync로 통일 (앱 업데이트 폴백 + SRBMiner/Rigel 다운로드 폴백)
+ - 한도 판별: 429, 또는 X-RateLimit-Remaining=0 / Retry-After가 있는 403 (일반 403은 제외)
+ - 차단 시각 = Retry-After 또는 X-RateLimit-Reset + 랜덤 30~300초, 최소 1분, 최대 2시간
+ - 차단 중에는 서버 요청 없이 즉시 예외
+ - 오류 감지 자동 확인: 한도 초과 시 리셋 시각까지 자동 확인 보류 (상태 표시줄에 재개 시각 표시)
+ - 리다이렉트 경로(github.com, API 쿼터 미사용)는 그대로 우선 사용
+F5 (Services/WorkerIdentity.cs 신규, ViewModels/MainViewModel.cs)
+ - MachineId = SHA-256(Windows MachineGuid | 가장 작은 물리 MAC) 앞 6자리 (hex)
+ - settings.json에 저장하지 않음 (설정 파일 복사 시 ID 전파 방지)
+ - 가상 어댑터(Hyper-V, VMware, VPN, Docker 등) MAC 제외
+ - 기동 시 구버전 자동 워커명({PC명}_CPU/GPU)만 새 형식으로 이전 후 settings.json 저장, 사용자 지정 워커명은 유지
+ - AUTO DETECT & CONFIGURE는 항상 새 형식 적용
+버전 (EncryptionMinerControl.csproj): 1.1.5 -> 1.1.6
+
+[수정 파일 (Diff 요약)]
+ - Services/UpdateService.cs     : +122 / -10 (F4, F6)
+ - Services/WorkerIdentity.cs    : 신규 (F5)
+ - ViewModels/MainViewModel.cs   : +38 / -7 (F5 기동 이전, AutoConfig, GetWorkerName / F6 자동 확인 보류)
+ - EncryptionMinerControl.csproj : 버전 1.1.6
+
+[시험 결과 - 클라우드 Linux, .NET SDK 8.0.134]
+ 원본 UpdateService.cs / WorkerIdentity.cs + MainViewModel 지갑 함수 원문 추출본으로 시험, 로컬 HTTP 서버로 GitHub 응답 모사
+ F4-1 올바른 SHA -> 설치 준비 성공                      PASS
+ F4-2 SHA 불일치 -> 중단, .new 삭제                     PASS
+ F4-3 SHA 누락 -> SHA256SUMS.txt 재조회 후 성공         PASS
+ F4-4 SHA 파일 없음 -> 다운로드 전에 중단                PASS
+ F4-5/6 SHA URL 생성 / 비릴리즈 URL null                PASS
+ F6-1 정상 200                                          PASS
+ F6-2 일반 403 -> 차단 안 함                            PASS
+ F6-3 403+Remaining=0 -> 리셋+30~300초 차단             PASS
+ F6-4 차단 중 재호출 -> 서버 요청 없이 즉시 예외          PASS
+ F6-5 429+Retry-After                                   PASS
+ F6-6 과거 리셋 -> 최소 1분 / F6-7 5시간 -> 최대 2시간    PASS
+ F5-1~6 ID 형식·결정성·복제 PC/sysprep PC 구분·대체 ID    PASS
+ F5-7~13 구버전 이전, 사용자 지정 유지, #추천코드 유지     PASS
+ 합계 PASS 26 / FAIL 0
+ MainViewModel.cs 문법 검사: 문법 오류 0
+ 참고: UpdateService.cs 366행 Split(['\r','\n'], ...)은 컨테이너 구버전 SDK에서만 모호 오류 -> 시험 복사본만 수정, 원본 미수정 (Windows T1 빌드 통과 이력 있음)
+
+[미검증 / 후속 (Windows 실기 필요)]
+ - 전체 WPF 빌드
+ - 실제 Windows MachineGuid/MAC 읽기 및 워커명 표시 (Settings 지갑 칸)
+ - v1.1.5 설정 파일 그대로 기동 시 워커명 자동 이전 + settings.json 반영
+ - 풀(unMineable) 대시보드 새 워커명 표시 (구 워커명은 오프라인 처리됨, 잔액은 지갑 단위라 영향 없음)
+ - 실제 GitHub 릴리즈 기준 업데이트 (SHA 포함 릴리즈)
+ - 미커밋: 새 브랜치 분리 후 커밋 필요
+
+[추가 작업 - 15:23] F6 보완 (설명과 실제 동작 불일치 수정)
+배경: 기존 설명 "막혀 있는 동안 GitHub 요청 자체를 보내지 않음"은 과장이었음
+      (실제로는 api.github.com만 차단, github.com 리다이렉트/HEAD/다운로드는 허용 - 의도된 동작, API 한도 미사용)
+      자동 확인은 자기 경로에서 걸린 경우만 쉬었고, 차단 상태가 재시작하면 사라졌음
+변경:
+ 1. 전역 차단 연동 (ViewModels/MainViewModel.cs)
+    - 오류 감지 자동 확인이 UpdateService.ApiRateLimitedUntilUtc(전역)를 직접 확인
+      -> 앱 업데이트·마이너 다운로드·재시작 복원 어디서 걸린 차단이든 자동 확인 보류
+    - 기존 _nextAutoUpdateCheckAllowedUtc 필드 제거 (전역 상태로 일원화)
+ 2. 재시작 후 차단 유지
+    - Models/MinerConfig.cs AppConfig에 GitHubApiBlockedUntilUtc (DateTime?, UTC) 추가
+    - UpdateService.ApiRateLimited 이벤트: 새 차단/연장 시 1회 발생
+    - MainViewModel이 UI 스레드에서 settings.json의 해당 필드만 갱신 (PersistApiBlockToConfig)
+      SaveConfig를 쓰지 않는 이유: 저장 안 한 화면 편집값이 같이 저장되는 것 방지
+    - SaveConfig에도 현재 차단 시각 포함 (사용자 저장 시 지워지지 않도록)
+    - 기동 시 LoadConfig에서 UpdateService.RestoreApiBlock 호출
+      지난 시각 무시, 2시간+300초 초과분 잘라냄, Kind Unspecified=UTC / Local은 UTC로 변환
+ 리다이렉트(github.com) 요청은 API 한도와 무관하므로 계속 허용 (차단 대상 아님)
+수정 파일: Services/UpdateService.cs, Models/MinerConfig.cs, ViewModels/MainViewModel.cs
+
+[추가 시험 결과] (기존 26개 재실행 + 신규 14개)
+ R1  차단 시작 시 이벤트 1회, 차단 중 재호출은 이벤트 없음      PASS
+ R2  settings.json에 차단 시각 저장                             PASS
+ R3  다른 설정값 유지                                          PASS
+ R4~R6 재시작 모사(메모리 초기화 -> 파일 복원) 후 API 즉시 차단 PASS
+ R7  지난 시각 무시 / R8 10시간 -> 7500초로 제한                PASS
+ R9/R10 DateTime Kind(Unspecified/Local) 처리                  PASS
+ R11 구버전 settings.json(필드 없음) 호환                       PASS
+ R12 null 저장 시 필드 비움                                    PASS
+ R13 settings.json 없으면 새로 만들지 않음                      PASS
+ R14 깨진 settings.json은 건드리지 않음                         PASS
+ 합계 PASS 40 / FAIL 0, MainViewModel.cs 문법 오류 0
+ 미검증(Windows 실기): 자동 확인 보류 문구 표시, Dispatcher 경유 저장, 실제 재시작 후 유지
+ 한계: settings.json이 아직 한 번도 저장되지 않은 새 설치 PC는 차단 시각이 저장되지 않음 (메모리 차단만 적용)
