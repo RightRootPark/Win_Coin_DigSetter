@@ -30,6 +30,7 @@ public static class UpdateService
 {
     private const string LatestReleaseApiUrl = "https://api.github.com/repos/RightRootPark/Win_Coin_DigSetter/releases/latest";
     private const string SrbMinerLatestReleaseUrl = "https://api.github.com/repos/doktor83/SRBMiner-Multi/releases/latest";
+    private const string RigelLatestReleaseUrl = "https://api.github.com/repos/rigelminer/rigel/releases/latest";
 
     private static readonly HttpClient ApiHttp = CreateHttpClient(TimeSpan.FromSeconds(15));
 
@@ -337,12 +338,45 @@ public static class UpdateService
         });
     }
 
-    public static async Task<(string ExePath, string TagName)> DownloadAndInstallSrbMinerAsync(
+    public static Task<(string ExePath, string TagName)> DownloadAndInstallSrbMinerAsync(
         string minersDirectory,
         IProgress<double>? progress,
         CancellationToken ct = default)
+        => DownloadAndInstallMinerFromGitHubAsync(
+            SrbMinerLatestReleaseUrl,
+            "win64.zip",
+            "SRBMiner-MULTI.exe",
+            "WinRing0x64.sys",
+            minersDirectory,
+            "SRBMiner-MULTI",
+            progress,
+            ct);
+
+    public static Task<(string ExePath, string TagName)> DownloadAndInstallRigelAsync(
+        string minersDirectory,
+        IProgress<double>? progress,
+        CancellationToken ct = default)
+        => DownloadAndInstallMinerFromGitHubAsync(
+            RigelLatestReleaseUrl,
+            "win",
+            "rigel.exe",
+            null,
+            minersDirectory,
+            "Rigel",
+            progress,
+            ct);
+
+    private static async Task<(string ExePath, string TagName)> DownloadAndInstallMinerFromGitHubAsync(
+        string releaseApiUrl,
+        string zipNameKeyword,
+        string exeFileName,
+        string? optionalDriverFileName,
+        string minersDirectory,
+        string displayName,
+        IProgress<double>? progress,
+        CancellationToken ct)
     {
-        using var resp = await ApiHttp.GetAsync(SrbMinerLatestReleaseUrl, ct).ConfigureAwait(false);
+        using var resp = await ApiHttp.GetAsync(releaseApiUrl, ct).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
 
         string json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
@@ -358,7 +392,11 @@ public static class UpdateService
             foreach (var asset in assetsEl.EnumerateArray())
             {
                 string name = asset.TryGetProperty("name", out var nEl) ? (nEl.GetString() ?? string.Empty) : string.Empty;
-                if (!name.EndsWith("win64.zip", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
+                    !name.Contains(zipNameKeyword, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
 
                 zipUrl = asset.TryGetProperty("browser_download_url", out var uEl) ? uEl.GetString() : null;
                 zipSize = asset.TryGetProperty("size", out var sEl) && sEl.TryGetInt64(out long sv) ? sv : 0;
@@ -368,10 +406,10 @@ public static class UpdateService
 
         if (string.IsNullOrEmpty(zipUrl))
         {
-            throw new InvalidOperationException("GitHub에서 SRBMiner-MULTI win64.zip 릴리즈 파일을 찾지 못함.");
+            throw new InvalidOperationException($"GitHub에서 {displayName} Windows ZIP 릴리즈 파일을 찾지 못함.");
         }
 
-        string tempZip = Path.Combine(Path.GetTempPath(), $"srb_dl_{Guid.NewGuid():N}.zip");
+        string tempZip = Path.Combine(Path.GetTempPath(), $"miner_dl_{Guid.NewGuid():N}.zip");
         try
         {
             using var dlClient = CreateHttpClient(TimeSpan.FromMinutes(10));
@@ -397,21 +435,24 @@ public static class UpdateService
             }
 
             Directory.CreateDirectory(minersDirectory);
-            string destExe = Path.Combine(minersDirectory, "SRBMiner-MULTI.exe");
+            string destExe = Path.Combine(minersDirectory, exeFileName);
 
             using var archive = ZipFile.OpenRead(tempZip);
             var exeEntry = archive.Entries.FirstOrDefault(e =>
-                e.Name.Equals("SRBMiner-MULTI.exe", StringComparison.OrdinalIgnoreCase))
-                ?? throw new InvalidOperationException("다운로드된 ZIP 안에 SRBMiner-MULTI.exe가 없음.");
+                e.Name.Equals(exeFileName, StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidOperationException($"다운로드된 ZIP 안에 {exeFileName}가 없음.");
 
             exeEntry.ExtractToFile(destExe, overwrite: true);
 
-            var sysEntry = archive.Entries.FirstOrDefault(e =>
-                e.Name.Equals("WinRing0x64.sys", StringComparison.OrdinalIgnoreCase));
-            if (sysEntry != null)
+            if (!string.IsNullOrEmpty(optionalDriverFileName))
             {
-                string destSys = Path.Combine(minersDirectory, "WinRing0x64.sys");
-                try { sysEntry.ExtractToFile(destSys, overwrite: true); } catch { /* Optional driver file */ }
+                var drvEntry = archive.Entries.FirstOrDefault(e =>
+                    e.Name.Equals(optionalDriverFileName, StringComparison.OrdinalIgnoreCase));
+                if (drvEntry != null)
+                {
+                    string destDrv = Path.Combine(minersDirectory, optionalDriverFileName);
+                    try { drvEntry.ExtractToFile(destDrv, overwrite: true); } catch { /* Optional driver file */ }
+                }
             }
 
             ValidateStagedExecutable(destExe);
@@ -421,7 +462,7 @@ public static class UpdateService
         catch (Exception ex) when (IsDefenderBlockedException(ex))
         {
             throw new InvalidOperationException(
-                "Windows Defender가 SRBMiner-MULTI.exe를 차단함. Windows 보안에서 Miners 폴더를 제외 경로로 추가한 뒤 다시 시도하세요.",
+                $"Windows Defender가 {exeFileName}를 차단함. Windows 보안에서 Miners 폴더를 제외 경로로 추가한 뒤 다시 시도하세요.",
                 ex);
         }
         finally

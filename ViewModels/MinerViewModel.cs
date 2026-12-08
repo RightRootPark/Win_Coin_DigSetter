@@ -550,6 +550,18 @@ public class MinerViewModel : INotifyPropertyChanged
             return;
         }
 
+        if (line.Contains("init failed", StringComparison.OrdinalIgnoreCase) ||
+            line.Contains("couldn't setup", StringComparison.OrdinalIgnoreCase))
+        {
+            HealthStatus = "Pool Error";
+            if (!_healthAlertRaised)
+            {
+                _healthAlertRaised = true;
+                AlertRaised?.Invoke($"{Config.Name} Pool Error", $"GPU 초기화 실패 감지: {line}");
+            }
+            return;
+        }
+
         if (line.Contains("connection error", StringComparison.OrdinalIgnoreCase) ||
             line.Contains("connect error", StringComparison.OrdinalIgnoreCase) ||
             line.Contains("read error", StringComparison.OrdinalIgnoreCase) ||

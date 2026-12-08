@@ -130,3 +130,7 @@
     - [x] `ProcessManager.cs` UTF-8 인코딩 지정 및 ANSI 이스케이프 코드(`\x1B[...]`) 제거로 한글·온도 기호 깨짐 해결
     - [x] `UpdateService.cs` 공식 GitHub에서 `SRBMiner-MULTI` 다운로드·설치(Defender 차단 안내 포함) 추가
     - [x] `MainViewModel.cs`·`MainWindow.xaml` 폐지된 알고리즘(`nexapow` 등) 시작 시 자동 전환 및 `DOWNLOAD SRBMINER` 버튼 추가
+- [x] 기능 고도화(v1.1.3): 자동 SRBMiner 다운로드·전환, Settings GPU 마이너·알고리즘 선택, 최고 수익 자동 추천 (2026-12-08) <!-- id: 37 -->
+    - [x] `UpdateService.cs` `Rigel` 공식 GitHub 다운로드·설치 및 공용 다운로더 리팩토링
+    - [x] `MainViewModel.cs` 폐지 알고리즘 감지 시 `SRBMiner-MULTI` 백그라운드 자동 다운로드·전환, `SelectedGpuBackend`/`SelectedGpuPreset` 선택 연동, RTX/GTX 사양별 최고 수익 프로필 자동 선정
+    - [x] `MainWindow.xaml` GPU 마이너(`SRBMiner-MULTI`/`Rigel`) 및 권장 알고리즘 프리셋 드롭다운 UI 추가 (`v1.1.3` 릴리즈)

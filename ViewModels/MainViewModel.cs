@@ -180,6 +180,58 @@ public class MainViewModel : INotifyPropertyChanged
     public ICommand ApplyUpdateCommand { get; }
     public ICommand DownloadSrbMinerCommand { get; }
 
+    // GPU Miner Backend & Algorithm Presets / GPU 마이너 백엔드·권장 알고리즘 프리셋 선택기
+    private static readonly GpuAlgorithmPreset[] AllGpuPresets =
+    [
+        new("PearlPoW (pearlhash) - RTX 20xx+ 최고 수익", "SRBMiner-MULTI", "pearlhash", "stratum+ssl://pearlpow-asia.unmineable.com:443", "--disable-cpu --gpu-off-temperature 90 --hashrate-report-interval 600 --log-file \"srbminer_pearlpow_log.txt\" --log-file-mode 1"),
+        new("Quantus (quantus) - GTX / 3GB+ 전 GPU 추천", "SRBMiner-MULTI", "quantus", "stratum+ssl://quantus-asia.unmineable.com:443", "--disable-cpu --gpu-off-temperature 90 --hashrate-report-interval 600 --log-file \"srbminer_quantus_log.txt\" --log-file-mode 1"),
+        new("Autolykos2 (autolykos2) - 4GB+ 저전력", "SRBMiner-MULTI", "autolykos2", "stratum+ssl://autolykos-asia.unmineable.com:443", "--disable-cpu --gpu-off-temperature 90 --hashrate-report-interval 600 --log-file \"srbminer_autolykos_log.txt\" --log-file-mode 1"),
+        new("Octopus (octopus) - 8GB+ NVIDIA 고수익", "Rigel", "octopus", "stratum+ssl://octopus-asia.unmineable.com:443", "--no-strict-ssl --no-tui --stats-interval 600 --temp-limit tc[80-90]tm[105-115] --fan-control 100 --log-file \"rigel_octopus_log.txt\""),
+        new("Autolykos2 (autolykos2) - 4GB+ 저발열", "Rigel", "autolykos2", "stratum+ssl://autolykos-asia.unmineable.com:443", "--no-strict-ssl --no-tui --stats-interval 600 --temp-limit tc[80-90]tm[105-115] --fan-control 100 --log-file \"rigel_autolykos_log.txt\""),
+        new("Etchash (etchash) - 4GB+ 안정형", "Rigel", "etchash", "stratum+ssl://etchash-asia.unmineable.com:443", "--no-strict-ssl --no-tui --stats-interval 600 --temp-limit tc[80-90]tm[105-115] --fan-control 100 --log-file \"rigel_etchash_log.txt\"")
+    ];
+
+    public IReadOnlyList<string> AvailableGpuBackends { get; } = ["SRBMiner-MULTI", "Rigel"];
+    public ObservableCollection<GpuAlgorithmPreset> AvailableGpuPresets { get; } = new();
+
+    private bool _isSyncingGpuSelectors;
+    private string _selectedGpuBackend = "SRBMiner-MULTI";
+    public string SelectedGpuBackend
+    {
+        get => _selectedGpuBackend;
+        set
+        {
+            if (string.IsNullOrEmpty(value) || _selectedGpuBackend == value) return;
+            _selectedGpuBackend = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(DownloadGpuMinerButtonText));
+
+            if (!_isSyncingGpuSelectors)
+            {
+                OnUserChangedGpuBackend(value);
+            }
+        }
+    }
+
+    private GpuAlgorithmPreset? _selectedGpuPreset;
+    public GpuAlgorithmPreset? SelectedGpuPreset
+    {
+        get => _selectedGpuPreset;
+        set
+        {
+            if (_selectedGpuPreset == value) return;
+            _selectedGpuPreset = value;
+            OnPropertyChanged();
+
+            if (!_isSyncingGpuSelectors && value != null)
+            {
+                ApplyGpuPreset(value, RigelMiner.Config.ExecutablePath);
+            }
+        }
+    }
+
+    public string DownloadGpuMinerButtonText => SelectedGpuBackend == "Rigel" ? "DOWNLOAD RIGEL" : "DOWNLOAD SRBMINER";
+
     // Configurable Idle Delay
     private int _idleMiningStartDelay = 60;
     public int IdleMiningStartDelay
@@ -271,14 +323,14 @@ public class MainViewModel : INotifyPropertyChanged
     public MainViewModel()
     {
         SaveConfigCommand = new RelayCommand(_ => SaveConfig(showNotification: true));
-        AutoConfigCommand = new RelayCommand(_ => AutoConfigure());
+        AutoConfigCommand = new RelayCommand(_ => _ = AutoConfigureAsync(), _ => CanCheckUpdate);
         ResetConfigCommand = new RelayCommand(_ => ResetToBatchDefaults());
         EnterStealthModeCommand = new RelayCommand(_ => IsStealthMode = true);
         RestartAsAdminCommand = new RelayCommand(_ => RestartAsAdmin());
         RefreshUnmineableCommand = new RelayCommand(_ => _ = RefreshUnmineableStatsAsync());
         CheckUpdateCommand = new RelayCommand(_ => _ = CheckForUpdateManualAsync(), _ => CanCheckUpdate);
         ApplyUpdateCommand = new RelayCommand(_ => _ = ApplyPendingUpdateAsync(silent: false), _ => CanApplyUpdate);
-        DownloadSrbMinerCommand = new RelayCommand(_ => _ = DownloadSrbMinerAsync(), _ => CanCheckUpdate);
+        DownloadSrbMinerCommand = new RelayCommand(_ => _ = DownloadSelectedGpuMinerAsync(), _ => CanCheckUpdate);
         
         var config = LoadConfig();
 
@@ -304,7 +356,14 @@ public class MainViewModel : INotifyPropertyChanged
         {
             RigelMiner.Config.WalletAddress = NormalizeWalletWorker(RigelMiner.Config.WalletAddress, $".{Environment.MachineName}_GPU");
         }
-        MigrateDeprecatedGpuConfigOnStartup();
+        SyncGpuSelectorsFromConfig();
+        RigelMiner.Config.PropertyChanged += (_, e) =>
+        {
+            if (!_isSyncingGpuSelectors && e.PropertyName is nameof(MinerConfig.ExecutablePath) or nameof(MinerConfig.Algorithm))
+            {
+                SyncGpuSelectorsFromConfig();
+            }
+        };
 
         // Idle Timer (1Hz)
         _idleTimer = new System.Windows.Threading.DispatcherTimer();
@@ -338,6 +397,7 @@ public class MainViewModel : INotifyPropertyChanged
         // Non-blocking startup checks / 기동 지연 방지를 위한 비동기 초기화
         _ = LoadStartupTaskStatusAsync();
         _ = Task.Run(CleanupZombieMiners);
+        _ = MigrateDeprecatedGpuConfigOnStartupAsync();
     }
 
     private void RestartAsAdmin()
@@ -566,6 +626,109 @@ public class MainViewModel : INotifyPropertyChanged
         CommandManager.InvalidateRequerySuggested();
     }
 
+    private void OnUserChangedGpuBackend(string backend)
+    {
+        string targetExe = backend == "Rigel"
+            ? FindExistingOrDefaultMinerExe("rigel.exe")
+            : FindExistingOrDefaultMinerExe("SRBMiner-MULTI.exe");
+
+        _isSyncingGpuSelectors = true;
+        try
+        {
+            RigelMiner.Config.ExecutablePath = targetExe;
+            RefreshAvailableGpuPresets(backend);
+
+            var matching = AvailableGpuPresets.FirstOrDefault(p =>
+                p.Algorithm.Equals(RigelMiner.Config.Algorithm, StringComparison.OrdinalIgnoreCase));
+            var chosen = matching ?? AvailableGpuPresets.FirstOrDefault();
+            if (chosen != null)
+            {
+                _selectedGpuPreset = chosen;
+                OnPropertyChanged(nameof(SelectedGpuPreset));
+                ApplyGpuPreset(chosen, targetExe);
+            }
+        }
+        finally
+        {
+            _isSyncingGpuSelectors = false;
+        }
+    }
+
+    private void RefreshAvailableGpuPresets(string backend)
+    {
+        AvailableGpuPresets.Clear();
+        foreach (var preset in AllGpuPresets.Where(p => p.Backend == backend))
+        {
+            AvailableGpuPresets.Add(preset);
+        }
+    }
+
+    private void SyncGpuSelectorsFromConfig()
+    {
+        if (_isSyncingGpuSelectors) return;
+        _isSyncingGpuSelectors = true;
+        try
+        {
+            string backend = RigelMiner.Config.IsSrbMiner ? "SRBMiner-MULTI" : "Rigel";
+            if (_selectedGpuBackend != backend)
+            {
+                _selectedGpuBackend = backend;
+                OnPropertyChanged(nameof(SelectedGpuBackend));
+                OnPropertyChanged(nameof(DownloadGpuMinerButtonText));
+            }
+
+            RefreshAvailableGpuPresets(backend);
+            var matched = AvailableGpuPresets.FirstOrDefault(p =>
+                p.Algorithm.Equals((RigelMiner.Config.Algorithm ?? string.Empty).Trim(), StringComparison.OrdinalIgnoreCase));
+            _selectedGpuPreset = matched;
+            OnPropertyChanged(nameof(SelectedGpuPreset));
+        }
+        finally
+        {
+            _isSyncingGpuSelectors = false;
+        }
+    }
+
+    private void ApplyGpuPreset(GpuAlgorithmPreset preset, string exePath)
+    {
+        RigelMiner.Config.ExecutablePath = exePath;
+        RigelMiner.Config.Algorithm = preset.Algorithm;
+        RigelMiner.Config.PoolUrl = preset.PoolUrl;
+        RigelMiner.Config.ExtraArguments = preset.DefaultExtraArgs;
+    }
+
+    private static string FindExistingOrDefaultMinerExe(string exeFileName)
+    {
+        string minersDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Miners");
+        string directPath = Path.Combine(minersDir, exeFileName);
+        if (File.Exists(directPath)) return directPath;
+
+        if (Directory.Exists(minersDir))
+        {
+            var found = Directory.GetFiles(minersDir, exeFileName, SearchOption.AllDirectories).FirstOrDefault();
+            if (!string.IsNullOrEmpty(found)) return found;
+        }
+        return directPath;
+    }
+
+    private static GpuAlgorithmPreset SelectBestSrbPreset(List<(int Index, string Name, int VramMiB)> usableGpus)
+    {
+        bool allRtx4GbPlus = usableGpus.Count > 0 &&
+            usableGpus.All(g => g.Name.Contains("RTX", StringComparison.OrdinalIgnoreCase) && g.VramMiB >= 3800);
+        string targetAlgo = allRtx4GbPlus ? "pearlhash" : "quantus";
+        return AllGpuPresets.First(p => p.Backend == "SRBMiner-MULTI" && p.Algorithm == targetAlgo);
+    }
+
+    private static GpuAlgorithmPreset? SelectBestRigelPreset(List<(int Index, string Name, int VramMiB)> gpus)
+    {
+        var usable4Gb = gpus.Where(g => g.VramMiB >= 3800).ToList();
+        if (usable4Gb.Count == 0) return null;
+
+        bool all8GbPlus = usable4Gb.All(g => g.VramMiB >= 7500);
+        string targetAlgo = all8GbPlus ? "octopus" : "autolykos2";
+        return AllGpuPresets.First(p => p.Backend == "Rigel" && p.Algorithm == targetAlgo);
+    }
+
     private static readonly string[] DeprecatedGpuAlgorithms =
         ["nexapow", "xelishash", "xelishashv2", "xelishashv3", "karlsenhash", "karlsenhashv2"];
 
@@ -578,37 +741,108 @@ public class MainViewModel : INotifyPropertyChanged
             pool.Contains(d, StringComparison.OrdinalIgnoreCase));
     }
 
-    private void ApplySrbMinerQuantusConfig(string srbExePath)
-    {
-        RigelMiner.Config.ExecutablePath = srbExePath;
-        RigelMiner.Config.Algorithm = "quantus";
-        RigelMiner.Config.PoolUrl = "stratum+ssl://quantus-asia.unmineable.com:443";
-        RigelMiner.Config.ExtraArguments = "--disable-cpu --gpu-off-temperature 90 --hashrate-report-interval 600 --log-file \"srbminer_quantus_log.txt\" --log-file-mode 1";
-    }
-
-    // Migrate deprecated GPU algorithms (e.g. nexapow) automatically when SRBMiner-MULTI.exe is present
-    // 폐지된 GPU 알고리즘이 설정된 경우 SRBMiner-MULTI.exe 존재 시 자동 전환, 미존재 시 설치 안내
-    private void MigrateDeprecatedGpuConfigOnStartup()
+    // Migrate deprecated GPU algorithms automatically on startup (auto-downloading SRBMiner if missing)
+    // 시작 시 폐지된 GPU 알고리즘 감지 시 SRBMiner 자동 설치 및 최고 수익 알고리즘 전환
+    private async Task MigrateDeprecatedGpuConfigOnStartupAsync()
     {
         if (!IsDeprecatedGpuConfig(RigelMiner.Config)) return;
 
-        string preferred = ResolvePreferredGpuMinerPath();
-        if (preferred.Contains("SRBMiner", StringComparison.OrdinalIgnoreCase) && File.Exists(preferred))
+        var allGpus = await Task.Run(DetectNvidiaGpus);
+        var usableSrbGpus = allGpus.Where(g => g.VramMiB >= 2000).ToList();
+        string srbExe = FindExistingOrDefaultMinerExe("SRBMiner-MULTI.exe");
+
+        if (File.Exists(srbExe))
         {
-            ApplySrbMinerQuantusConfig(preferred);
+            if (usableSrbGpus.Count > 0)
+            {
+                var best = SelectBestSrbPreset(usableSrbGpus);
+                ApplyGpuPreset(best, srbExe);
+                if (usableSrbGpus.Count < allGpus.Count)
+                {
+                    RigelMiner.Config.ExtraArguments += $" --gpu-id {string.Join(",", usableSrbGpus.Select(g => g.Index))}";
+                }
+                RigelMiner.Config.Enabled = true;
+                UpdateStatusText = $"Auto-migrated deprecated GPU config -> SRBMiner ({best.Algorithm})";
+            }
+            else
+            {
+                RigelMiner.Config.Enabled = false;
+                UpdateStatusText = "No >=2GB NVIDIA GPU found; GPU mining disabled.";
+            }
             SaveConfig(showNotification: false);
-            UpdateStatusText = "Auto-migrated deprecated GPU config -> SRBMiner (quantus)";
+            SyncGpuSelectorsFromConfig();
+            return;
         }
-        else
+
+        if (IsUpdateBusy) return;
+        IsUpdateBusy = true;
+        UpdateStatusText = "Deprecated GPU algorithm detected - auto-downloading SRBMiner-MULTI...";
+        try
         {
-            UpdateStatusText = "Deprecated GPU algorithm detected. Click 'DOWNLOAD SRBMINER' in Settings to migrate to Quantus.";
+            string minersDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Miners");
+            var progress = new Progress<double>(pct =>
+            {
+                UpdateStatusText = $"Auto-downloading SRBMiner-MULTI... {pct:F0}%";
+            });
+
+            var (installedExe, tagName) = await UpdateService.DownloadAndInstallSrbMinerAsync(minersDir, progress);
+            if (usableSrbGpus.Count > 0)
+            {
+                var best = SelectBestSrbPreset(usableSrbGpus);
+                ApplyGpuPreset(best, installedExe);
+                if (usableSrbGpus.Count < allGpus.Count)
+                {
+                    RigelMiner.Config.ExtraArguments += $" --gpu-id {string.Join(",", usableSrbGpus.Select(g => g.Index))}";
+                }
+                RigelMiner.Config.Enabled = true;
+                UpdateStatusText = $"SRBMiner-MULTI {tagName} auto-installed -> {best.Algorithm}";
+                AppAlertRaised?.Invoke("GPU Miner Migrated", $"폐지된 알고리즘을 감지해 SRBMiner-MULTI {tagName}({best.Algorithm})로 자동 전환됨.");
+            }
+            else
+            {
+                RigelMiner.Config.ExecutablePath = installedExe;
+                RigelMiner.Config.Enabled = false;
+                UpdateStatusText = $"SRBMiner-MULTI {tagName} installed (no >=2GB GPU detected)";
+            }
+
+            SaveConfig(showNotification: false);
+            SyncGpuSelectorsFromConfig();
+        }
+        catch (Exception ex)
+        {
+            string rigelExe = FindExistingOrDefaultMinerExe("rigel.exe");
+            var rigelPreset = File.Exists(rigelExe) ? SelectBestRigelPreset(allGpus) : null;
+            if (rigelPreset != null)
+            {
+                ApplyGpuPreset(rigelPreset, rigelExe);
+                var usable4Gb = allGpus.Where(g => g.VramMiB >= 3800).ToList();
+                if (usable4Gb.Count < allGpus.Count)
+                {
+                    RigelMiner.Config.ExtraArguments = SetRigelOptionValue(RigelMiner.Config.ExtraArguments, "-d", @"(?:-d|--devices)", string.Join(",", usable4Gb.Select(g => g.Index)));
+                }
+                RigelMiner.Config.Enabled = true;
+                SaveConfig(showNotification: false);
+                SyncGpuSelectorsFromConfig();
+                UpdateStatusText = $"SRBMiner auto-download failed ({ex.Message}); fallback -> Rigel ({rigelPreset.Algorithm})";
+                AppAlertRaised?.Invoke("GPU Fallback Active", $"SRBMiner 자동 다운로드 실패로 Rigel({rigelPreset.Algorithm})로 임시 전환됨.");
+            }
+            else
+            {
+                UpdateStatusText = $"Auto-migration failed: {ex.Message}";
+                AppAlertRaised?.Invoke("SRBMiner Needed", ex.Message);
+            }
+        }
+        finally
+        {
+            IsUpdateBusy = false;
         }
     }
 
-    private async Task DownloadSrbMinerAsync()
+    private async Task DownloadSelectedGpuMinerAsync()
     {
         if (IsUpdateBusy) return;
 
+        string backend = SelectedGpuBackend;
         bool wasRunning = RigelMiner.Status == "Running";
         if (wasRunning)
         {
@@ -617,27 +851,57 @@ public class MainViewModel : INotifyPropertyChanged
         }
 
         IsUpdateBusy = true;
-        UpdateStatusText = "Checking SRBMiner-MULTI latest release on GitHub...";
+        UpdateStatusText = $"Checking {backend} latest release on GitHub...";
         try
         {
             string minersDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Miners");
             var progress = new Progress<double>(pct =>
             {
-                UpdateStatusText = $"Downloading SRBMiner-MULTI... {pct:F0}%";
+                UpdateStatusText = $"Downloading {backend}... {pct:F0}%";
             });
 
-            var (exePath, tagName) = await UpdateService.DownloadAndInstallSrbMinerAsync(minersDir, progress);
-            ApplySrbMinerQuantusConfig(exePath);
-            RigelMiner.Config.Enabled = true;
-            SaveConfig(showNotification: false);
+            var (exePath, tagName) = backend == "Rigel"
+                ? await UpdateService.DownloadAndInstallRigelAsync(minersDir, progress)
+                : await UpdateService.DownloadAndInstallSrbMinerAsync(minersDir, progress);
 
-            UpdateStatusText = $"SRBMiner-MULTI {tagName} installed & configured (quantus)";
+            var gpus = await Task.Run(DetectNvidiaGpus);
+            GpuAlgorithmPreset chosenPreset;
+            if (backend == "Rigel")
+            {
+                chosenPreset = SelectBestRigelPreset(gpus)
+                    ?? AllGpuPresets.First(p => p.Backend == "Rigel");
+            }
+            else
+            {
+                var usableSrb = gpus.Where(g => g.VramMiB >= 2000).ToList();
+                chosenPreset = SelectBestSrbPreset(usableSrb);
+            }
+
+            string currentAlgo = (RigelMiner.Config.Algorithm ?? string.Empty).Trim();
+            bool needApplyPreset = string.IsNullOrEmpty(currentAlgo)
+                || IsDeprecatedGpuConfig(RigelMiner.Config)
+                || !AllGpuPresets.Any(p => p.Backend == backend && p.Algorithm.Equals(currentAlgo, StringComparison.OrdinalIgnoreCase));
+
+            if (needApplyPreset)
+            {
+                ApplyGpuPreset(chosenPreset, exePath);
+            }
+            else
+            {
+                RigelMiner.Config.ExecutablePath = exePath;
+            }
+            RigelMiner.Config.Enabled = true;
+
+            SaveConfig(showNotification: false);
+            SyncGpuSelectorsFromConfig();
+
+            UpdateStatusText = $"{backend} {tagName} installed & configured ({RigelMiner.Config.Algorithm})";
 
             if (wasRunning)
             {
                 var res = System.Windows.MessageBox.Show(
-                    $"SRBMiner-MULTI ({tagName}) 설치 및 Quantus 설정 전환이 완료됨!\n\n지금 GPU 채굴을 다시 시작할까요?",
-                    "SRBMiner Installed",
+                    $"{backend} ({tagName}) 설치 및 설정({RigelMiner.Config.Algorithm}) 완료!\n\n지금 GPU 채굴을 다시 시작할까요?",
+                    "GPU Miner Installed",
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Question);
                 if (res == MessageBoxResult.Yes && RigelMiner.StartCommand.CanExecute(null))
@@ -648,18 +912,18 @@ public class MainViewModel : INotifyPropertyChanged
             else
             {
                 System.Windows.MessageBox.Show(
-                    $"SRBMiner-MULTI ({tagName}) 설치 및 Quantus 설정 전환이 완료됨!\n\n경로: {exePath}",
-                    "SRBMiner Installed",
+                    $"{backend} ({tagName}) 설치 및 설정({RigelMiner.Config.Algorithm}) 완료!\n\n경로: {exePath}",
+                    "GPU Miner Installed",
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);
             }
         }
         catch (Exception ex)
         {
-            UpdateStatusText = $"SRBMiner download failed: {ex.Message}";
+            UpdateStatusText = $"{backend} download failed: {ex.Message}";
             System.Windows.MessageBox.Show(
-                $"SRBMiner 다운로드 실패:\n{ex.Message}",
-                "Download SRBMiner",
+                $"{backend} 다운로드 실패:\n{ex.Message}",
+                "Download GPU Miner",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
         }
@@ -863,8 +1127,10 @@ public class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    private void AutoConfigure()
+    private async Task AutoConfigureAsync()
     {
+        if (IsUpdateBusy) return;
+        IsUpdateBusy = true;
         try
         {
             // Fill empty fields with defaults so new PCs work in one click / 빈 설정에서도 기본값 자동 보완
@@ -879,17 +1145,6 @@ public class MainViewModel : INotifyPropertyChanged
             {
                 var xmrigExe = Directory.GetFiles(minersDir, "xmrig.exe", SearchOption.AllDirectories).FirstOrDefault();
                 if (!string.IsNullOrEmpty(xmrigExe)) XmrigMiner.Config.ExecutablePath = xmrigExe;
-
-                string preferredGpuExe = ResolvePreferredGpuMinerPath();
-                if (File.Exists(preferredGpuExe))
-                {
-                    RigelMiner.Config.ExecutablePath = preferredGpuExe;
-                }
-                else
-                {
-                    var rigelExe = Directory.GetFiles(minersDir, "rigel.exe", SearchOption.AllDirectories).FirstOrDefault();
-                    if (!string.IsNullOrEmpty(rigelExe)) RigelMiner.Config.ExecutablePath = rigelExe;
-                }
             }
 
             // 2. CPU & RAM Optimization
@@ -915,71 +1170,82 @@ public class MainViewModel : INotifyPropertyChanged
                 RigelMiner.Config.WalletAddress = NormalizeWalletWorker(RigelMiner.Config.WalletAddress, $".{machineName}_GPU");
             }
 
-            // 3. Multi-GPU NVIDIA & VRAM Detection
-            bool useSrb = RigelMiner.Config.IsSrbMiner;
-            int minVramMiB = useSrb ? 2000 : 2800;
-            var gpus = DetectNvidiaGpus();
-            var usableGpus = gpus.Where(g => g.VramMiB >= minVramMiB).ToList();
+            // 3. Multi-GPU NVIDIA & Profit-Optimal Auto Configuration
+            var gpus = await Task.Run(DetectNvidiaGpus);
+            var usableSrbGpus = gpus.Where(g => g.VramMiB >= 2000).ToList();
             string gpuSummary;
 
-            if (usableGpus.Count == 0)
+            if (usableSrbGpus.Count == 0)
             {
                 RigelMiner.Config.Enabled = false;
-                string vramLabel = useSrb ? "2GB" : "3GB";
                 gpuSummary = gpus.Count > 0
-                    ? $"Disabled ({gpus.Count} GPU(s) detected, all < {vramLabel} VRAM)"
+                    ? $"Disabled ({gpus.Count} GPU(s) detected, all < 2GB VRAM)"
                     : "Disabled (No NVIDIA GPU detected)";
-            }
-            else if (useSrb)
-            {
-                RigelMiner.Config.Enabled = true;
-                RigelMiner.Config.Algorithm = "quantus";
-                RigelMiner.Config.PoolUrl = "stratum+ssl://quantus-asia.unmineable.com:443";
-
-                string srbArgs = "--disable-cpu --gpu-off-temperature 90 --hashrate-report-interval 600 --log-file \"srbminer_quantus_log.txt\" --log-file-mode 1";
-                if (usableGpus.Count < gpus.Count)
-                {
-                    string devicesArg = string.Join(",", usableGpus.Select(g => g.Index));
-                    srbArgs += $" --gpu-id {devicesArg}";
-                }
-                RigelMiner.Config.ExtraArguments = srbArgs;
-
-                string gpuLines = string.Join("\n  ", usableGpus.Select(g => $"GPU#{g.Index}: {g.Name} ({g.VramMiB} MiB)"));
-                gpuSummary = $"Enabled ({usableGpus.Count}/{gpus.Count} usable, SRBMiner / quantus)\n  {gpuLines}";
             }
             else
             {
-                RigelMiner.Config.Enabled = true;
+                string srbExe = FindExistingOrDefaultMinerExe("SRBMiner-MULTI.exe");
+                string? srbDownloadWarning = null;
 
-                // Filter out < 3GB cards if mixed / 저용량 GPU 혼재 시 채굴 가능 장치 인덱스(-d)만 지정
-                if (usableGpus.Count < gpus.Count)
+                if (!File.Exists(srbExe))
                 {
-                    string devicesArg = string.Join(",", usableGpus.Select(g => g.Index));
-                    RigelMiner.Config.ExtraArguments = SetRigelOptionValue(RigelMiner.Config.ExtraArguments, "-d", @"(?:-d|--devices)", devicesArg);
+                    try
+                    {
+                        UpdateStatusText = "Auto-downloading SRBMiner-MULTI for GPU configuration...";
+                        var progress = new Progress<double>(pct =>
+                        {
+                            UpdateStatusText = $"Downloading SRBMiner-MULTI... {pct:F0}%";
+                        });
+                        var (downloadedExe, tagName) = await UpdateService.DownloadAndInstallSrbMinerAsync(minersDir, progress);
+                        srbExe = downloadedExe;
+                        UpdateStatusText = $"SRBMiner-MULTI {tagName} installed";
+                    }
+                    catch (Exception dlEx)
+                    {
+                        srbDownloadWarning = dlEx.Message;
+                    }
                 }
 
-                // Configure per-GPU small-lut / GPU별 VRAM 크기에 맞춰 small-lut 설정 (예: on 또는 on,off)
-                bool anySmall = usableGpus.Any(g => g.VramMiB <= 4500);
-                string? lutArg = !anySmall
-                    ? null
-                    : (usableGpus.Count == 1
-                        ? "on"
-                        : string.Join(",", usableGpus.Select(g => g.VramMiB <= 4500 ? "on" : "off")));
-                RigelMiner.Config.ExtraArguments = SetRigelOptionValue(RigelMiner.Config.ExtraArguments, "--nexapow-small-lut", @"--nexapow-small-lut", lutArg);
-
-                // Ensure single thermal/fan values apply across all GPUs / 멀티 GPU 환경에서 단일 온도·팬 설정 일괄 적용
-                if (usableGpus.Count > 1 &&
-                    !RigelMiner.Config.ExtraArguments.Contains("--multi-device-arg-mode", StringComparison.OrdinalIgnoreCase))
+                if (File.Exists(srbExe))
                 {
-                    RigelMiner.Config.ExtraArguments = SetRigelOptionValue(RigelMiner.Config.ExtraArguments, "--multi-device-arg-mode", @"--multi-device-arg-mode", "first");
-                }
+                    var bestSrb = SelectBestSrbPreset(usableSrbGpus);
+                    ApplyGpuPreset(bestSrb, srbExe);
+                    if (usableSrbGpus.Count < gpus.Count)
+                    {
+                        RigelMiner.Config.ExtraArguments += $" --gpu-id {string.Join(",", usableSrbGpus.Select(g => g.Index))}";
+                    }
+                    RigelMiner.Config.Enabled = true;
 
-                string lutDesc = lutArg == null ? "big-lut" : $"small-lut {lutArg}";
-                string gpuLines = string.Join("\n  ", usableGpus.Select(g => $"GPU#{g.Index}: {g.Name} ({g.VramMiB} MiB)"));
-                gpuSummary = $"Enabled ({usableGpus.Count}/{gpus.Count} usable, {lutDesc})\n  {gpuLines}\n  (※ SRBMiner-MULTI.exe 미설치: Settings의 'DOWNLOAD SRBMINER' 버튼으로 설치 후 Quantus 전환 권장)";
+                    string gpuLines = string.Join("\n  ", usableSrbGpus.Select(g => $"GPU#{g.Index}: {g.Name} ({g.VramMiB} MiB)"));
+                    gpuSummary = $"Enabled ({usableSrbGpus.Count}/{gpus.Count} usable, SRBMiner / {bestSrb.Algorithm})\n  {gpuLines}";
+                }
+                else
+                {
+                    string rigelExe = FindExistingOrDefaultMinerExe("rigel.exe");
+                    var rigelPreset = File.Exists(rigelExe) ? SelectBestRigelPreset(gpus) : null;
+                    if (rigelPreset != null)
+                    {
+                        var usable4Gb = gpus.Where(g => g.VramMiB >= 3800).ToList();
+                        ApplyGpuPreset(rigelPreset, rigelExe);
+                        if (usable4Gb.Count < gpus.Count)
+                        {
+                            RigelMiner.Config.ExtraArguments = SetRigelOptionValue(RigelMiner.Config.ExtraArguments, "-d", @"(?:-d|--devices)", string.Join(",", usable4Gb.Select(g => g.Index)));
+                        }
+                        RigelMiner.Config.Enabled = true;
+
+                        string gpuLines = string.Join("\n  ", usable4Gb.Select(g => $"GPU#{g.Index}: {g.Name} ({g.VramMiB} MiB)"));
+                        gpuSummary = $"Enabled ({usable4Gb.Count}/{gpus.Count} usable, Rigel fallback / {rigelPreset.Algorithm})\n  {gpuLines}\n  (※ SRBMiner 자동 설치 실패: {srbDownloadWarning})";
+                    }
+                    else
+                    {
+                        RigelMiner.Config.Enabled = false;
+                        gpuSummary = $"Disabled (SRBMiner 필요 / 자동 다운로드 실패: {srbDownloadWarning})";
+                    }
+                }
             }
 
             SaveConfig(showNotification: false);
+            SyncGpuSelectorsFromConfig();
             string ramText = totalRamGb > 0 ? $"{totalRamGb:F1} GB" : "Unknown";
             string autoConfigSummary =
                 $"Auto-configuration completed!\n" +
@@ -992,6 +1258,10 @@ public class MainViewModel : INotifyPropertyChanged
         catch (Exception ex)
         {
             System.Windows.MessageBox.Show($"Auto-configuration failed: {ex.Message}");
+        }
+        finally
+        {
+            IsUpdateBusy = false;
         }
     }
 
@@ -1407,3 +1677,10 @@ public class MainViewModel : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
     }
 }
+
+public record GpuAlgorithmPreset(
+    string DisplayName,
+    string Backend,
+    string Algorithm,
+    string PoolUrl,
+    string DefaultExtraArgs);
