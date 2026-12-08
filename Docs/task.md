@@ -134,3 +134,6 @@
     - [x] `UpdateService.cs` `Rigel` 공식 GitHub 다운로드·설치 및 공용 다운로더 리팩토링
     - [x] `MainViewModel.cs` 폐지 알고리즘 감지 시 `SRBMiner-MULTI` 백그라운드 자동 다운로드·전환, `SelectedGpuBackend`/`SelectedGpuPreset` 선택 연동, RTX/GTX 사양별 최고 수익 프로필 자동 선정
     - [x] `MainWindow.xaml` GPU 마이너(`SRBMiner-MULTI`/`Rigel`) 및 권장 알고리즘 프리셋 드롭다운 UI 추가 (`v1.1.3` 릴리즈)
+- [x] 성능·안정성(v1.1.4): GitHub API 미사용 리다이렉트 업데이터 및 랜덤 지연(Jitter) 적용 (2026-12-08) <!-- id: 38 -->
+    - [x] `UpdateService.cs` `releases/latest` HTTP 302 리다이렉트 1순위 조회로 `api.github.com` 60회/시간 제한 우회(API는 수동 ZIP 폴백만 유지)
+    - [x] `MainViewModel.cs` 오류 감지 자동 업데이트 확인 시 10~120초 랜덤 지연(Jitter)으로 다수 PC 동시 요청 분산 (`v1.1.4` 릴리즈)

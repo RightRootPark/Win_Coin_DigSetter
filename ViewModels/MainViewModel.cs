@@ -466,11 +466,15 @@ public class MainViewModel : INotifyPropertyChanged
 
         _lastAutoUpdateCheckUtc = DateTime.UtcNow;
         IsUpdateBusy = true;
-        UpdateStatusText = $"Error detected ({errorTitle}) - checking GitHub Releases...";
+        int jitterSec = Random.Shared.Next(10, 121);
+        UpdateStatusText = $"Error detected ({errorTitle}) - checking GitHub in {jitterSec}s...";
         bool shouldAutoApply = false;
 
         try
         {
+            // Spread concurrent update checks across multiple PCs / 다수 PC 동시 풀 장애 시 요청 분산
+            await Task.Delay(TimeSpan.FromSeconds(jitterSec));
+            UpdateStatusText = $"Error detected ({errorTitle}) - checking GitHub Releases...";
             var info = await UpdateService.CheckForUpdateAsync();
             if (info == null)
             {

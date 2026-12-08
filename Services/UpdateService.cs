@@ -28,11 +28,23 @@ public record UpdateInfo(
 /// </summary>
 public static class UpdateService
 {
-    private const string LatestReleaseApiUrl = "https://api.github.com/repos/RightRootPark/Win_Coin_DigSetter/releases/latest";
-    private const string SrbMinerLatestReleaseUrl = "https://api.github.com/repos/doktor83/SRBMiner-Multi/releases/latest";
-    private const string RigelLatestReleaseUrl = "https://api.github.com/repos/rigelminer/rigel/releases/latest";
+    private const string AppRepo = "RightRootPark/Win_Coin_DigSetter";
+    private const string SrbMinerRepo = "doktor83/SRBMiner-Multi";
+    private const string RigelRepo = "rigelminer/rigel";
+    private const string LatestReleaseApiUrl = $"https://api.github.com/repos/{AppRepo}/releases/latest";
+    private const string SrbMinerLatestReleaseUrl = $"https://api.github.com/repos/{SrbMinerRepo}/releases/latest";
+    private const string RigelLatestReleaseUrl = $"https://api.github.com/repos/{RigelRepo}/releases/latest";
 
     private static readonly HttpClient ApiHttp = CreateHttpClient(TimeSpan.FromSeconds(15));
+    private static readonly HttpClient NoRedirectHttp = CreateNoRedirectHttpClient(TimeSpan.FromSeconds(15));
+
+    private static HttpClient CreateNoRedirectHttpClient(TimeSpan timeout)
+    {
+        var handler = new HttpClientHandler { AllowAutoRedirect = false };
+        var client = new HttpClient(handler) { Timeout = timeout };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"EncryptionMinerControl/{GetCurrentVersion().ToString(3)}");
+        return client;
+    }
 
     private static HttpClient CreateHttpClient(TimeSpan timeout)
     {
@@ -70,6 +82,94 @@ public static class UpdateService
     }
 
     public static async Task<UpdateInfo?> CheckForUpdateAsync(CancellationToken ct = default)
+    {
+        // 1. Primary: GitHub web redirect (0 API rate-limit usage) / API 제한 없는 리다이렉트 1순위 조회
+        string? tagName = await ResolveLatestTagViaRedirectAsync(AppRepo, ct).ConfigureAwait(false);
+        if (!string.IsNullOrEmpty(tagName) && TryParseTagVersion(tagName, out Version latestVersion))
+        {
+            Version currentVersion = GetCurrentVersion();
+            string htmlUrl = $"https://github.com/{AppRepo}/releases/tag/{Uri.EscapeDataString(tagName)}";
+
+            if (latestVersion <= currentVersion)
+            {
+                return new UpdateInfo(
+                    currentVersion,
+                    latestVersion,
+                    tagName,
+                    string.Empty,
+                    "EncryptionMinerControl.exe",
+                    string.Empty,
+                    0,
+                    null,
+                    htmlUrl,
+                    false);
+            }
+
+            string exeUrl = $"https://github.com/{AppRepo}/releases/download/{Uri.EscapeDataString(tagName)}/EncryptionMinerControl.exe";
+            string shaUrl = $"https://github.com/{AppRepo}/releases/download/{Uri.EscapeDataString(tagName)}/SHA256SUMS.txt";
+
+            var (exeOk, exeSize) = await TryHeadAssetLengthAsync(exeUrl, ct).ConfigureAwait(false);
+            if (exeOk)
+            {
+                string? expectedSha = await FetchExpectedSha256Async(shaUrl, "EncryptionMinerControl.exe", ct).ConfigureAwait(false);
+                return new UpdateInfo(
+                    currentVersion,
+                    latestVersion,
+                    tagName,
+                    string.Empty,
+                    "EncryptionMinerControl.exe",
+                    exeUrl,
+                    exeSize,
+                    expectedSha,
+                    htmlUrl,
+                    true);
+            }
+        }
+
+        // 2. Fallback: GitHub REST API (for legacy manual .zip releases) / 구형 수동 ZIP 릴리즈용 폴백
+        return await CheckForUpdateViaApiAsync(ct).ConfigureAwait(false);
+    }
+
+    private static async Task<string?> ResolveLatestTagViaRedirectAsync(string repoOwnerAndName, CancellationToken ct)
+    {
+        string latestWebUrl = $"https://github.com/{repoOwnerAndName}/releases/latest";
+        foreach (var method in new[] { HttpMethod.Head, HttpMethod.Get })
+        {
+            try
+            {
+                using var req = new HttpRequestMessage(method, latestWebUrl);
+                using var resp = await NoRedirectHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                string? location = resp.Headers.Location?.ToString();
+                if (!string.IsNullOrEmpty(location))
+                {
+                    var match = Regex.Match(location, @"/releases/tag/([^/?#]+)", RegexOptions.IgnoreCase);
+                    if (match.Success)
+                    {
+                        return Uri.UnescapeDataString(match.Groups[1].Value);
+                    }
+                }
+            }
+            catch { /* Fall through to GET or API fallback */ }
+        }
+        return null;
+    }
+
+    private static async Task<(bool Success, long ContentLength)> TryHeadAssetLengthAsync(string url, CancellationToken ct)
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Head, url);
+            using var resp = await ApiHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode) return (false, 0);
+            return (true, resp.Content.Headers.ContentLength ?? 0);
+        }
+        catch
+        {
+            return (false, 0);
+        }
+    }
+
+    private static async Task<UpdateInfo?> CheckForUpdateViaApiAsync(CancellationToken ct)
     {
         using var resp = await ApiHttp.GetAsync(LatestReleaseApiUrl, ct).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
@@ -343,8 +443,10 @@ public static class UpdateService
         IProgress<double>? progress,
         CancellationToken ct = default)
         => DownloadAndInstallMinerFromGitHubAsync(
+            SrbMinerRepo,
             SrbMinerLatestReleaseUrl,
             "win64.zip",
+            tag => $"SRBMiner-Multi-{tag.TrimStart('v', 'V').Replace('.', '-')}-win64.zip",
             "SRBMiner-MULTI.exe",
             "WinRing0x64.sys",
             minersDirectory,
@@ -357,8 +459,10 @@ public static class UpdateService
         IProgress<double>? progress,
         CancellationToken ct = default)
         => DownloadAndInstallMinerFromGitHubAsync(
+            RigelRepo,
             RigelLatestReleaseUrl,
             "win",
+            tag => $"rigel-{tag.TrimStart('v', 'V')}-win.zip",
             "rigel.exe",
             null,
             minersDirectory,
@@ -367,8 +471,10 @@ public static class UpdateService
             ct);
 
     private static async Task<(string ExePath, string TagName)> DownloadAndInstallMinerFromGitHubAsync(
+        string repoOwnerAndName,
         string releaseApiUrl,
         string zipNameKeyword,
+        Func<string, string> directAssetNameBuilder,
         string exeFileName,
         string? optionalDriverFileName,
         string minersDirectory,
@@ -376,33 +482,55 @@ public static class UpdateService
         IProgress<double>? progress,
         CancellationToken ct)
     {
-        using var resp = await ApiHttp.GetAsync(releaseApiUrl, ct).ConfigureAwait(false);
-        resp.EnsureSuccessStatusCode();
-
-        string json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        using var doc = JsonDocument.Parse(json);
-        var root = doc.RootElement;
-
-        string tagName = root.TryGetProperty("tag_name", out var tagEl) ? (tagEl.GetString() ?? "latest") : "latest";
+        string? tagName = null;
         string? zipUrl = null;
         long zipSize = 0;
 
-        if (root.TryGetProperty("assets", out var assetsEl) && assetsEl.ValueKind == JsonValueKind.Array)
+        // 1. Primary: GitHub web redirect (0 API rate-limit usage)
+        string? directTag = await ResolveLatestTagViaRedirectAsync(repoOwnerAndName, ct).ConfigureAwait(false);
+        if (!string.IsNullOrEmpty(directTag))
         {
-            foreach (var asset in assetsEl.EnumerateArray())
+            string candidateUrl = $"https://github.com/{repoOwnerAndName}/releases/download/{Uri.EscapeDataString(directTag)}/{directAssetNameBuilder(directTag)}";
+            var (ok, len) = await TryHeadAssetLengthAsync(candidateUrl, ct).ConfigureAwait(false);
+            if (ok)
             {
-                string name = asset.TryGetProperty("name", out var nEl) ? (nEl.GetString() ?? string.Empty) : string.Empty;
-                if (!name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
-                    !name.Contains(zipNameKeyword, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                zipUrl = asset.TryGetProperty("browser_download_url", out var uEl) ? uEl.GetString() : null;
-                zipSize = asset.TryGetProperty("size", out var sEl) && sEl.TryGetInt64(out long sv) ? sv : 0;
-                if (!string.IsNullOrEmpty(zipUrl)) break;
+                tagName = directTag;
+                zipUrl = candidateUrl;
+                zipSize = len;
             }
         }
+
+        // 2. Fallback: GitHub REST API
+        if (string.IsNullOrEmpty(zipUrl))
+        {
+            using var resp = await ApiHttp.GetAsync(releaseApiUrl, ct).ConfigureAwait(false);
+            resp.EnsureSuccessStatusCode();
+
+            string json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+
+            tagName = root.TryGetProperty("tag_name", out var tagEl) ? (tagEl.GetString() ?? "latest") : "latest";
+
+            if (root.TryGetProperty("assets", out var assetsEl) && assetsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var asset in assetsEl.EnumerateArray())
+                {
+                    string name = asset.TryGetProperty("name", out var nEl) ? (nEl.GetString() ?? string.Empty) : string.Empty;
+                    if (!name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
+                        !name.Contains(zipNameKeyword, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    zipUrl = asset.TryGetProperty("browser_download_url", out var uEl) ? uEl.GetString() : null;
+                    zipSize = asset.TryGetProperty("size", out var sEl) && sEl.TryGetInt64(out long sv) ? sv : 0;
+                    if (!string.IsNullOrEmpty(zipUrl)) break;
+                }
+            }
+        }
+
+        tagName ??= "latest";
 
         if (string.IsNullOrEmpty(zipUrl))
         {
