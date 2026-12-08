@@ -123,3 +123,6 @@
     - [x] `UpdateService.cs` 구현 (GitHub Releases API 조회, `SHA256SUMS.txt` 무결성 검증, `.exe.new` 스테이징, 자가 교체 `.cmd` 실행)
     - [x] `MainViewModel.cs` 마이너 오류(`Pool Error`/`No Share`/`Crashed`) 시 30분 쿨다운 자동 감지 및 옵션 체크 시 무인 적용, Settings 수동 `CHECK UPDATE`/`UPDATE NOW` 연동
     - [x] `.github/workflows/release.yml` 태그 기반 자동 빌드·릴리즈 워크플로우 추가 및 `v1.1.0` 릴리즈 준비
+- [x] 오류 감지 보완: SRBMiner 60초 주기 로그 체크 및 v1.1.1 릴리즈 (2026-12-08) <!-- id: 35 -->
+    - [x] `MinerViewModel.cs` `InspectLogLine()`에 `"couldn't connect"` 패턴 추가
+    - [x] stdout 파이프 버퍼링 지연을 보완하는 60초 주기 `--log-file` 증분 헬스 체크 추가 (`v1.1.1` 자동 릴리즈)

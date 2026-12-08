@@ -46,6 +46,9 @@ public class MinerViewModel : INotifyPropertyChanged
     private bool _healthAlertRaised;
     private bool _isUpdatingArgsFromOption;
     private bool _lastIsSrbMiner;
+    private string? _srbLogFilePath;
+    private long _srbLogReadOffset;
+    private DateTime _lastSrbLogPollUtc = DateTime.MinValue;
     private const long MaxMinerLogBytes = 10L * 1024 * 1024; // 10 MB (bytes)
 
     public event Action<string, string>? AlertRaised;
@@ -364,7 +367,36 @@ public class MinerViewModel : INotifyPropertyChanged
         {
             RotateLogIfNeeded(args);
         }
+
+        if (Config.IsSrbMiner)
+        {
+            _srbLogFilePath = ResolveLogFilePath(args);
+            _srbLogReadOffset = (!string.IsNullOrEmpty(_srbLogFilePath) && File.Exists(_srbLogFilePath))
+                ? new FileInfo(_srbLogFilePath).Length
+                : 0;
+            _lastSrbLogPollUtc = DateTime.UtcNow;
+        }
+        else
+        {
+            _srbLogFilePath = null;
+            _srbLogReadOffset = 0;
+        }
+
         _processManager.Start(Config.ExecutablePath, args);
+    }
+
+    private string? ResolveLogFilePath(string arguments)
+    {
+        var match = Regex.Match(arguments, @"(?:^|\s)(?:--log-file|-l)(?:=|\s+)(?:""([^""]+)""|(\S+))", RegexOptions.IgnoreCase);
+        if (!match.Success) return null;
+
+        string logFile = !string.IsNullOrEmpty(match.Groups[1].Value)
+            ? match.Groups[1].Value
+            : match.Groups[2].Value;
+        if (string.IsNullOrWhiteSpace(logFile)) return null;
+
+        string baseDir = Path.GetDirectoryName(Config.ExecutablePath) ?? string.Empty;
+        return Path.IsPathRooted(logFile) ? logFile : Path.Combine(baseDir, logFile);
     }
 
     // Rotate miner log when exceeding 10MB / XMRig·SRBMiner 자체 로테이션 보완용 10MB 초과 시 .1 백업 교체
@@ -372,16 +404,8 @@ public class MinerViewModel : INotifyPropertyChanged
     {
         try
         {
-            var match = Regex.Match(arguments, @"(?:^|\s)(?:--log-file|-l)(?:=|\s+)(?:""([^""]+)""|(\S+))", RegexOptions.IgnoreCase);
-            if (!match.Success) return;
-
-            string logFile = !string.IsNullOrEmpty(match.Groups[1].Value)
-                ? match.Groups[1].Value
-                : match.Groups[2].Value;
-            if (string.IsNullOrWhiteSpace(logFile)) return;
-
-            string baseDir = Path.GetDirectoryName(Config.ExecutablePath) ?? string.Empty;
-            string logPath = Path.IsPathRooted(logFile) ? logFile : Path.Combine(baseDir, logFile);
+            string? logPath = ResolveLogFilePath(arguments);
+            if (string.IsNullOrEmpty(logPath)) return;
 
             var fileInfo = new FileInfo(logPath);
             if (!fileInfo.Exists || fileInfo.Length <= MaxMinerLogBytes) return;
@@ -416,6 +440,8 @@ public class MinerViewModel : INotifyPropertyChanged
         }
         catch { /* Ignore */ }
 
+        _srbLogFilePath = null;
+        _srbLogReadOffset = 0;
         _miningStartedAt = null;
         _lastAcceptedAt = null;
         _consecutiveConnectionErrors = 0;
@@ -529,6 +555,7 @@ public class MinerViewModel : INotifyPropertyChanged
             line.Contains("read error", StringComparison.OrdinalIgnoreCase) ||
             line.Contains("DNS error", StringComparison.OrdinalIgnoreCase) ||
             line.Contains("could not connect", StringComparison.OrdinalIgnoreCase) ||
+            line.Contains("couldn't connect", StringComparison.OrdinalIgnoreCase) ||
             line.Contains("disconnected from", StringComparison.OrdinalIgnoreCase) ||
             line.Contains("failed to connect", StringComparison.OrdinalIgnoreCase))
         {
@@ -547,7 +574,18 @@ public class MinerViewModel : INotifyPropertyChanged
 
     public void EvaluateHealth()
     {
-        if (Status != "Running" || HealthStatus == "Pool Error") return;
+        if (Status != "Running") return;
+
+        // Poll SRBMiner --log-file every 60s to bypass stdout pipe buffering / 60초 주기로 SRBMiner 로그 파일 증분 점검
+        if (Config.IsSrbMiner &&
+            !string.IsNullOrEmpty(_srbLogFilePath) &&
+            (DateTime.UtcNow - _lastSrbLogPollUtc) >= TimeSpan.FromSeconds(60))
+        {
+            _lastSrbLogPollUtc = DateTime.UtcNow;
+            PollSrbLogFileForHealth(_srbLogFilePath);
+        }
+
+        if (HealthStatus == "Pool Error") return;
 
         DateTime? baseline = _lastAcceptedAt ?? _miningStartedAt;
         if (baseline != null && (DateTime.UtcNow - baseline.Value) >= TimeSpan.FromMinutes(30))
@@ -559,6 +597,34 @@ public class MinerViewModel : INotifyPropertyChanged
                 AlertRaised?.Invoke($"{Config.Name} No Share", "30분 이상 Accepted Share가 없음. 풀 상태를 확인하세요.");
             }
         }
+    }
+
+    private void PollSrbLogFileForHealth(string logPath)
+    {
+        try
+        {
+            var fi = new FileInfo(logPath);
+            if (!fi.Exists) return;
+
+            if (fi.Length < _srbLogReadOffset)
+            {
+                _srbLogReadOffset = 0; // Log truncated or rotated / 파일 초기화·로테이션 시 처음부터 재조회
+            }
+            if (fi.Length == _srbLogReadOffset) return;
+
+            using var fs = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            fs.Seek(_srbLogReadOffset, SeekOrigin.Begin);
+            using var reader = new StreamReader(fs, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+
+            string? line;
+            while ((line = reader.ReadLine()) != null)
+            {
+                InspectLogLine(line);
+            }
+
+            _srbLogReadOffset = fs.Position;
+        }
+        catch { /* Ignore transient file lock errors */ }
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
