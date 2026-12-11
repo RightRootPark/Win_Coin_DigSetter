@@ -184,9 +184,9 @@ public class MainViewModel : INotifyPropertyChanged
     // GPU Miner Backend & Algorithm Presets / GPU 마이너 백엔드·권장 알고리즘 프리셋 선택기
     private static readonly GpuAlgorithmPreset[] AllGpuPresets =
     [
-        new("PearlPoW (pearlhash) - RTX 20xx+ 최고 수익", "SRBMiner-MULTI", "pearlhash", "stratum+ssl://pearlpow-asia.unmineable.com:443", "--disable-cpu --gpu-off-temperature 90 --hashrate-report-interval 600 --log-file \"srbminer_pearlpow_log.txt\" --log-file-mode 1"),
-        new("Quantus (quantus) - GTX / 3GB+ 전 GPU 추천", "SRBMiner-MULTI", "quantus", "stratum+ssl://quantus-asia.unmineable.com:443", "--disable-cpu --gpu-off-temperature 90 --hashrate-report-interval 600 --log-file \"srbminer_quantus_log.txt\" --log-file-mode 1"),
-        new("Autolykos2 (autolykos2) - 4GB+ 저전력", "SRBMiner-MULTI", "autolykos2", "stratum+ssl://autolykos-asia.unmineable.com:443", "--disable-cpu --gpu-off-temperature 90 --hashrate-report-interval 600 --log-file \"srbminer_autolykos_log.txt\" --log-file-mode 1"),
+        new("PearlPoW (pearlhash) - RTX 20xx+ 최고 수익", "SRBMiner-MULTI", "pearlhash", "stratum+ssl://pearlpow-asia.unmineable.com:443", "--disable-cpu --disable-worker-watchdog --gpu-off-temperature 90 --hashrate-report-interval 600 --log-file \"srbminer_pearlpow_log.txt\" --log-file-mode 1"),
+        new("Quantus (quantus) - GTX / 3GB+ 전 GPU 추천", "SRBMiner-MULTI", "quantus", "stratum+ssl://quantus-asia.unmineable.com:443", "--disable-cpu --disable-worker-watchdog --gpu-off-temperature 90 --hashrate-report-interval 600 --log-file \"srbminer_quantus_log.txt\" --log-file-mode 1"),
+        new("Autolykos2 (autolykos2) - 4GB+ 저전력", "SRBMiner-MULTI", "autolykos2", "stratum+ssl://autolykos-asia.unmineable.com:443", "--disable-cpu --disable-worker-watchdog --gpu-off-temperature 90 --hashrate-report-interval 600 --log-file \"srbminer_autolykos_log.txt\" --log-file-mode 1"),
         new("Octopus (octopus) - 8GB+ NVIDIA 고수익", "Rigel", "octopus", "stratum+ssl://octopus-asia.unmineable.com:443", "--no-strict-ssl --no-tui --stats-interval 600 --temp-limit tc[80-90]tm[105-115] --fan-control 100 --log-file \"rigel_octopus_log.txt\""),
         new("Autolykos2 (autolykos2) - 4GB+ 저발열", "Rigel", "autolykos2", "stratum+ssl://autolykos-asia.unmineable.com:443", "--no-strict-ssl --no-tui --stats-interval 600 --temp-limit tc[80-90]tm[105-115] --fan-control 100 --log-file \"rigel_autolykos_log.txt\""),
         new("Etchash (etchash) - 4GB+ 안정형", "Rigel", "etchash", "stratum+ssl://etchash-asia.unmineable.com:443", "--no-strict-ssl --no-tui --stats-interval 600 --temp-limit tc[80-90]tm[105-115] --fan-control 100 --log-file \"rigel_etchash_log.txt\"")
@@ -1322,7 +1322,7 @@ public class MainViewModel : INotifyPropertyChanged
             if (overwrite || string.IsNullOrWhiteSpace(RigelMiner.Config.WalletAddress))
                 RigelMiner.Config.WalletAddress = "ALGO:Y3NPRE7TTC4G2HNKCOTMH5YRVB2OXOWLA4GJYWNGHTNKD7FYMJJL7MJSNA.unmineable_worker_dft_DT_GPU";
             if (overwrite || string.IsNullOrWhiteSpace(RigelMiner.Config.ExtraArguments))
-                RigelMiner.Config.ExtraArguments = "--disable-cpu --gpu-off-temperature 90 --hashrate-report-interval 600 --log-file \"srbminer_quantus_log.txt\" --log-file-mode 1";
+                RigelMiner.Config.ExtraArguments = "--disable-cpu --disable-worker-watchdog --gpu-off-temperature 90 --hashrate-report-interval 600 --log-file \"srbminer_quantus_log.txt\" --log-file-mode 1";
         }
         else
         {

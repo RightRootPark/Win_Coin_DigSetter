@@ -1,0 +1,34 @@
+================================================================================
+[작업 로그] v1.1.6 PR #3 머지·릴리즈 발행 및 W8 실기 검증(檢證) 완료
+================================================================================
+
+1. 작업 요약
+- 작업 일시: 2026-12-08 16:05:52
+- 목표:
+  1) feat/sha-ratelimit-machineid (v1.1.6) PR #3 머지 및 v1.1.6 태그/릴리즈 발행
+  2) 운영 폴더에서 v1.1.5 -> v1.1.6 SHA-256 검증 자동 업데이트(W8) 및 워커명 자동 이전(W2 운영 반영) 실기 확인
+- 결과: 성공
+- Commit ID / 태그 / Actions:
+  - main 머지 커밋: 6ae491d (Merge pull request #3 from RightRootPark/feat/sha-ratelimit-machineid)
+  - 릴리즈 태그: v1.1.6
+  - GitHub Actions Run: 48006799307 (completed / success)
+
+2. 변경 내역
+- GitHub PR #3 머지 반영 확인 및 로컬 main 브랜치 fast-forward 동기화(同期化)
+- v1.1.6 태그 생성·푸시 및 릴리즈 에셋 검증:
+  - releases/latest -> releases/tag/v1.1.6 리다이렉트 확인
+  - EncryptionMinerControl.exe (173,626,802 bytes), SHA256SUMS.txt (94 bytes) 정상 등록 확인
+- 운영 폴더(C:\DTshare\Utility\EncryptionMinerControl_Release260202) W8 실기 검증 완료:
+  - v1.1.5 -> v1.1.6 SHA-256 체크섬 검증 통과 및 교체 성공
+  - 중복 실행 안내 및 UAC 창 없이 v1.1.6 단일 인스턴스(PID 33616, FileVersion 1.1.6.0) 자동 재기동 확인
+  - settings.json 워커명 .DT-I514400RR_CPU/_GPU -> .DT-I514400RR_318bd8_CPU/_GPU 자동 이전 확인
+
+3. 결정 근거 (Rationale)
+- 인계 지침상 main 직접 push가 금지되어 있으므로 최종 완료 AnGLog는 로컬 작업폴더 AnGLog에 기록·보존함 (추후 다음 작업 브랜치 또는 별도 PR 시 함께 반영 가능).
+
+4. 미해결 이슈 (Issues)
+- 없음 (선택 확인 사항: 타 PC 업데이트 시 W5 MachineId 상이 여부, 쉐어 접수 후 W7 unMineable 대시보드 신규 워커명 표시, W9 API 60회 초과 시뮬레이션)
+
+5. 다음 단계 (Next Step)
+- 원격 노트북(RR-VIVOBOOKX150) 등 다른 PC에서도 v1.1.6 자동 업데이트를 적용해 W5(MachineId 상이) 및 W7(unMineable 대시보드 워커 표시) 확인
+================================================================================
