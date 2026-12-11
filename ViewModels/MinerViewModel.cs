@@ -352,8 +352,31 @@ public class MinerViewModel : INotifyPropertyChanged
         }
     }
 
+    private int KillOrphanMiners(int? excludePid = null)
+    {
+        try
+        {
+            string exeName = Path.GetFileNameWithoutExtension(Config.ExecutablePath);
+            string dirPath = Path.GetDirectoryName(Config.ExecutablePath) ?? string.Empty;
+            if (!string.IsNullOrEmpty(exeName) && !string.IsNullOrEmpty(dirPath))
+            {
+                return ProcessManager.KillProcessByPath(exeName, dirPath, excludePid);
+            }
+        }
+        catch { /* Ignore */ }
+        return 0;
+    }
+
     private void Start()
     {
+        // Clean up any orphan miner left by an internal watchdog restart before launching a new one.
+        // 마이너 내장 워치독 등이 남긴 동일 경로의 고아 프로세스가 있으면 실행 전 먼저 정리해 이중 실행을 방지.
+        int killed = KillOrphanMiners();
+        if (killed > 0)
+        {
+            _logQueue.Enqueue($"[System] Cleaned up {killed} orphan {Config.Name} process(es) before start.");
+        }
+
         Status = "Running";
         _miningStartedAt = DateTime.UtcNow;
         _lastAcceptedAt = null;
@@ -426,19 +449,8 @@ public class MinerViewModel : INotifyPropertyChanged
         _processManager.Stop();
         
         // [Korea] 1. Cleanup Zombies
-        // 프로세스 매니저가 닫았더라도, 혹시 모를 좀비 프로세스를 위해 이름으로 한 번 더 확인 사살
-        try
-        {
-            string exeName = System.IO.Path.GetFileNameWithoutExtension(Config.ExecutablePath);
-            string dirPath = System.IO.Path.GetDirectoryName(Config.ExecutablePath) ?? "";
-            
-            // 유효한 경로일 때만 수행
-            if (!string.IsNullOrEmpty(exeName) && !string.IsNullOrEmpty(dirPath))
-            {
-                ProcessManager.KillProcessByPath(exeName, dirPath);
-            }
-        }
-        catch { /* Ignore */ }
+        // 프로세스 매니저가 닫았더라도, 혹시 모를 좀비/고아 프로세스를 위해 경로 기준으로 한 번 더 확인 사살
+        KillOrphanMiners();
 
         _srbLogFilePath = null;
         _srbLogReadOffset = 0;
@@ -467,6 +479,12 @@ public class MinerViewModel : INotifyPropertyChanged
             if (!Regex.IsMatch(args, @"(?:^|\s)--disable-cpu(?=\s|$)", RegexOptions.IgnoreCase))
             {
                 args = string.IsNullOrWhiteSpace(args) ? "--disable-cpu" : $"{args} --disable-cpu";
+            }
+            // Disable SRBMiner's built-in watchdog so the app alone controls crash recovery without duplicate instances.
+            // SRBMiner 내장 워치독과 앱 자동 재시작 충돌(이중 실행) 방지를 위해 기본 비활성화.
+            if (!Regex.IsMatch(args, @"(?:^|\s)--disable-worker-watchdog(?=\s|$)", RegexOptions.IgnoreCase))
+            {
+                args = string.IsNullOrWhiteSpace(args) ? "--disable-worker-watchdog" : $"{args} --disable-worker-watchdog";
             }
             if (!string.IsNullOrWhiteSpace(Config.Algorithm)) args += $" --algorithm {Config.Algorithm.Trim()}";
             if (!string.IsNullOrWhiteSpace(Config.PoolUrl))
@@ -501,6 +519,10 @@ public class MinerViewModel : INotifyPropertyChanged
 
     private void OnProcessUnexpectedExit(int exitCode)
     {
+        // Clean up any orphan child/restarted miner process spawned by a miner's internal watchdog.
+        // 마이너 내장 워치독이 띄우고 빠져나간 고아 프로세스를 즉시 정리해 30초 후 재시작 시 중복 실행 방지.
+        _ = Task.Run(() => KillOrphanMiners(_processManager.CurrentProcessId));
+
         var app = System.Windows.Application.Current;
         if (app == null) return;
 
